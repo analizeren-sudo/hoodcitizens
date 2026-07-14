@@ -10,7 +10,14 @@
  * disabled ("Coming soon") and excluded from progress → 3 active tasks. Once the
  * tweet is configured they become enabled + required → 6 active tasks.
  */
-import { LINKS, hasPinnedTweet, xShareUrl } from "./links";
+import {
+  hasPinnedTweet,
+  xShareUrl,
+  LIKE_URL,
+  REPOST_URL,
+  COMMENT_URL,
+  FOLLOW_URL,
+} from "./links";
 
 export const TASK_VERSION = "v1";
 
@@ -53,41 +60,40 @@ export type TaskDef = {
 /** Build the task list for the current pinned-tweet configuration. */
 export function getTasks(): TaskDef[] {
   const pinned = hasPinnedTweet;
-  const pinnedUrl = pinned ? LINKS.pinnedTweet : null;
   return [
     {
       id: "follow_x",
       title: "Follow on X",
       enabled: true,
       required: true,
-      externalUrl: LINKS.xProfile,
+      externalUrl: FOLLOW_URL,
       completionType: "manual",
       kind: "profile",
     },
     {
       id: "like_pinned",
-      title: "Like pinned post",
+      title: "Like the announcement post",
       enabled: pinned,
       required: pinned,
-      externalUrl: pinnedUrl,
+      externalUrl: pinned ? LIKE_URL : null,
       completionType: "manual",
       kind: "pinned",
     },
     {
       id: "repost_pinned",
-      title: "Repost pinned post",
+      title: "Repost the announcement post",
       enabled: pinned,
       required: pinned,
-      externalUrl: pinnedUrl,
+      externalUrl: pinned ? REPOST_URL : null,
       completionType: "manual",
       kind: "pinned",
     },
     {
       id: "comment_pinned",
-      title: "Comment on pinned post",
+      title: "Comment on the announcement post",
       enabled: pinned,
       required: pinned,
-      externalUrl: pinnedUrl,
+      externalUrl: pinned ? COMMENT_URL : null,
       completionType: "manual_comment",
       kind: "pinned",
     },

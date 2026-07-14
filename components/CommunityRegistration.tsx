@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   AlertCircle,
   Loader2,
-  RotateCcw,
   X as XIcon,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -35,6 +34,9 @@ import {
   fetchPublicSiteSettings,
   submitApplication,
   publicMessage,
+  normalizeStatusUrl,
+  isValidStatusUrl,
+  isTargetPost,
 } from "@/lib/gtd";
 import { scrollToSection } from "@/lib/scroll";
 
@@ -43,8 +45,6 @@ import { scrollToSection } from "@/lib/scroll";
 /* -------------------------------------------------------------------------- */
 
 const EVM_RE = /^0x[a-fA-F0-9]{40}$/;
-const X_STATUS_RE =
-  /^https?:\/\/(www\.)?(x|twitter)\.com\/[A-Za-z0-9_]+\/status\/\d+/i;
 
 /** Strip spaces + optional leading @, keep a clean handle. */
 function cleanHandle(raw: string) {
@@ -150,14 +150,38 @@ export default function CommunityRegistration() {
     e.wallet = EVM_RE.test(form.wallet.trim())
       ? null
       : "Enter a valid EVM address (0x + 40 hex characters).";
-    e.tweet = X_STATUS_RE.test(form.tweet.trim())
+
+    // Post link: must be a well-formed …/status/… link.
+    e.tweet = isValidStatusUrl(form.tweet)
       ? null
       : "Paste a valid X post link (…/status/…).";
-    e.comment = !commentRequired
-      ? null
-      : X_STATUS_RE.test(form.comment.trim())
-        ? null
-        : "Paste a valid X comment link (…/status/…).";
+
+    // Comment link: required once the announcement post is live. Must be a
+    // status link, must NOT be the original post, and must differ from the
+    // post link (compared on their normalized, query-stripped form).
+    if (!commentRequired) {
+      e.comment = null;
+    } else if (!isValidStatusUrl(form.comment)) {
+      e.comment = "Paste a valid X comment link (…/status/…).";
+    } else if (isTargetPost(form.comment)) {
+      e.comment =
+        "Please submit the link to your own comment, not the original post.";
+    } else {
+      e.comment = null;
+    }
+
+    // Cross-field: the post link and the comment link cannot be the same post.
+    const tweetNorm = normalizeStatusUrl(form.tweet).toLowerCase();
+    const commentNorm = normalizeStatusUrl(form.comment).toLowerCase();
+    if (
+      commentRequired &&
+      !e.tweet &&
+      !e.comment &&
+      tweetNorm &&
+      tweetNorm === commentNorm
+    ) {
+      e.comment = "Your post link and comment link must be different.";
+    }
     return e;
   }, [form, commentRequired]);
 
@@ -186,6 +210,9 @@ export default function CommunityRegistration() {
     applicationsOpen === true &&
     allComplete &&
     handleValid &&
+    walletValid &&
+    tweetValid &&
+    commentValid &&
     !submitting &&
     !submitted;
 
@@ -289,7 +316,13 @@ export default function CommunityRegistration() {
     }
 
     // Task/field gate (this branch also runs the disabled-click affordance).
-    if (!allComplete || !handleValid) {
+    if (
+      !allComplete ||
+      !handleValid ||
+      !walletValid ||
+      !tweetValid ||
+      !commentValid
+    ) {
       setTouched({ handle: true, wallet: true, tweet: true, comment: true });
       revealMissing();
       return;
@@ -306,8 +339,8 @@ export default function CommunityRegistration() {
       const res = await submitApplication({
         handle: cleanHandle(form.handle),
         wallet: form.wallet.trim(),
-        tweet: form.tweet.trim(),
-        comment: commentRequired ? form.comment.trim() : null,
+        tweet: normalizeStatusUrl(form.tweet),
+        comment: commentRequired ? normalizeStatusUrl(form.comment) : null,
         taskClaims: claims,
         taskVersion: TASK_VERSION,
       });
@@ -438,22 +471,29 @@ export default function CommunityRegistration() {
 
               {/* status line */}
               <div
-                className="mb-5 flex items-center gap-2 text-xs"
+                className="mb-5 flex items-center justify-between gap-2 text-xs"
                 aria-live="polite"
               >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    submitted || allComplete
-                      ? "animate-pulse-glow bg-hood-green"
-                      : "bg-white/25"
-                  }`}
-                />
-                <span
-                  className={
-                    submitted || allComplete ? "text-hood-green" : "text-muted"
-                  }
-                >
-                  {statusLabel}
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      submitted || allComplete
+                        ? "animate-pulse-glow bg-hood-green"
+                        : "bg-white/25"
+                    }`}
+                  />
+                  <span
+                    className={
+                      submitted || allComplete
+                        ? "text-hood-green"
+                        : "text-muted"
+                    }
+                  >
+                    {statusLabel}
+                  </span>
+                </span>
+                <span className="font-medium text-muted">
+                  Tasks completed: {submitted ? total : completedCount}/{total}
                 </span>
               </div>
 
@@ -561,24 +601,18 @@ export default function CommunityRegistration() {
                               <ExternalLink className="h-3 w-3" />
                             </button>
 
-                            {/* Separate completion control */}
-                            {complete ? (
-                              <div className="flex items-center gap-2">
-                                <CompletedTag />
-                                <UndoButton onClick={() => undo(t.id)} />
-                              </div>
-                            ) : marked ? (
-                              <UndoButton onClick={() => undo(t.id)} />
-                            ) : wasOpened ? (
-                              <button
-                                type="button"
-                                onClick={() => markDone(t.id)}
-                                aria-pressed={false}
-                                className="rounded-full border border-hood-green/40 bg-hood-green/10 px-3 py-1.5 text-xs font-semibold text-hood-green transition-colors hover:bg-hood-green/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
-                              >
-                                Mark completed
-                              </button>
-                            ) : null}
+                            {/* Separate completion control: a confirm
+                                checkbox that only unlocks after the task link
+                                has been opened. Clicking the link never marks
+                                the task by itself. */}
+                            <TaskCheckbox
+                              checked={marked}
+                              disabled={!wasOpened}
+                              complete={complete}
+                              onChange={(v) =>
+                                v ? markDone(t.id) : undo(t.id)
+                              }
+                            />
                           </>
                         )}
                       </div>
@@ -714,11 +748,13 @@ export default function CommunityRegistration() {
                             <Loader2 className="h-4 w-4 animate-spin" />
                             Submitting…
                           </>
-                        ) : (
+                        ) : allComplete && handleValid ? (
                           <>
-                            Submit for GTD WL
+                            Submit Registration
                             <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                           </>
+                        ) : (
+                          <>Complete All Tasks</>
                         )}
                       </button>
                     </div>
@@ -730,14 +766,18 @@ export default function CommunityRegistration() {
                         aria-live="polite"
                       >
                         {!allComplete
-                          ? `Complete all ${total} active task${
-                              total === 1 ? "" : "s"
-                            } before submitting.`
+                          ? "Complete all required tasks before submitting."
                           : !handleValid
                             ? "Enter a valid X username to submit."
-                            : applicationsOpen === null
-                              ? "Checking application status…"
-                              : ""}
+                            : !walletValid
+                              ? "Enter a valid EVM wallet to submit."
+                              : !tweetValid
+                                ? "Add a valid post link to submit."
+                                : !commentValid
+                                  ? "Add a valid comment link to submit."
+                                  : applicationsOpen === null
+                                    ? "Checking application status…"
+                                    : ""}
                       </p>
                     )}
 
@@ -803,17 +843,57 @@ function CompletedTag() {
   );
 }
 
-function UndoButton({ onClick }: { onClick: () => void }) {
+/**
+ * Confirm checkbox for a task. Stays disabled until the user has opened the
+ * task link (`disabled`), turns green once the task counts as complete.
+ */
+function TaskCheckbox({
+  checked,
+  disabled,
+  complete,
+  onChange,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  complete: boolean;
+  onChange: (checked: boolean) => void;
+}) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed
-      className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1.5 text-xs font-semibold text-muted transition-colors hover:border-white/30 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+    <label
+      className={`inline-flex select-none items-center gap-2 text-xs font-semibold ${
+        disabled
+          ? "cursor-not-allowed text-muted/60"
+          : complete
+            ? "cursor-pointer text-hood-green"
+            : "cursor-pointer text-white"
+      }`}
+      title={
+        disabled ? "Open the task link first" : "Confirm you completed this task"
+      }
     >
-      <RotateCcw className="h-3 w-3" />
-      Undo
-    </button>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden
+        className={`flex h-5 w-5 items-center justify-center rounded-md border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-hood-green/60 ${
+          complete
+            ? "border-hood-green bg-hood-green text-black"
+            : checked
+              ? "border-hood-green bg-hood-green/20 text-hood-green"
+              : "border-white/20 bg-white/[0.03]"
+        }`}
+      >
+        {(complete || checked) && (
+          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+        )}
+      </span>
+      {complete ? "Completed" : "I completed this task"}
+    </label>
   );
 }
 

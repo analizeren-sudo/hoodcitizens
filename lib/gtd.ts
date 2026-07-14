@@ -3,6 +3,7 @@
  * Used by the public form, the wallet checker and the admin panel.
  */
 import { supabase, isSupabaseConfigured } from "./supabase";
+import { TARGET_POST_ID } from "./links";
 
 /* -------------------------------------------------------------------------- */
 /*  Types                                                                     */
@@ -28,6 +29,13 @@ export type Application = {
   task_version: string | null;
   active_task_count: number | null;
   completed_task_count: number | null;
+  // Per-task completion booleans (added by the target-post migration). Optional
+  // so the admin panel still compiles against pre-migration rows.
+  follow_completed?: boolean | null;
+  like_completed?: boolean | null;
+  repost_completed?: boolean | null;
+  comment_completed?: boolean | null;
+  post_completed?: boolean | null;
   created_at: string;
   updated_at: string;
   reviewed_at: string | null;
@@ -61,6 +69,45 @@ export function isValidWallet(raw: string): boolean {
 }
 
 /* -------------------------------------------------------------------------- */
+/*  X status-link normalization + validation                                  */
+/*  Shared by the form and mirrored by the SQL RPC. There is NO real X API    */
+/*  check — these rules only validate link shape, not the actual activity.    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Normalize an X/Twitter status link: trim, drop query string + hash, and
+ * remove a trailing slash. Two links to the same post normalize identically,
+ * which is what the "post ≠ comment" and duplicate checks rely on.
+ */
+export function normalizeStatusUrl(raw: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const clean = trimmed.replace(/[?#].*$/, "");
+  return clean.replace(/\/+$/, "");
+}
+
+/** Extract the numeric status id from an X/Twitter status link, or null. */
+export function getStatusId(raw: string): string | null {
+  const m = normalizeStatusUrl(raw).match(
+    /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]+\/status\/(\d+)$/i
+  );
+  return m ? m[1] : null;
+}
+
+/**
+ * A well-formed link to a single X/Twitter post (…/USERNAME/status/ID). Profile
+ * links, the site root and status-less links all fail this check.
+ */
+export function isValidStatusUrl(raw: string): boolean {
+  return getStatusId(raw) !== null;
+}
+
+/** True when the link points at the original announcement post itself. */
+export function isTargetPost(raw: string): boolean {
+  return getStatusId(raw) === TARGET_POST_ID;
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Error-code → user-friendly message maps                                   */
 /* -------------------------------------------------------------------------- */
 
@@ -70,6 +117,9 @@ export const PUBLIC_ERROR_MESSAGES: Record<string, string> = {
   invalid_wallet: "Enter a valid EVM wallet address (0x + 40 hex characters).",
   invalid_tweet_url: "Paste a valid X post link (…/status/…).",
   invalid_comment_url: "Paste a valid X comment link (…/status/…).",
+  comment_is_original_post:
+    "Please submit the link to your own comment, not the original post.",
+  post_equals_comment: "Your post link and comment link must be different.",
   tasks_incomplete: "Complete all active community tasks before submitting.",
   duplicate_wallet: "An application already exists for this wallet.",
   duplicate_username: "An application already exists for this X account.",
