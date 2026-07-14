@@ -10,7 +10,7 @@ import type { NextRequest } from "next/server";
  * the apex→www redirect at the edge, requests arrive as www and this is a
  * harmless no-op (it never sees the apex host).
  */
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const host = req.headers.get("host");
   if (host === "hoodcitizens.xyz") {
     const url = req.nextUrl.clone();

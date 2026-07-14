@@ -63,11 +63,15 @@ export async function fetchApplications(
 
   const term = opts.search.trim().replace(/^@+/, "").toLowerCase();
   if (term) {
-    // Escape commas so they can't break the .or() filter grammar.
-    const safe = term.replace(/[,]/g, " ");
-    q = q.or(
-      `x_username_normalized.ilike.%${safe}%,evm_wallet_normalized.ilike.%${safe}%`
-    );
+    // Both searchable columns only ever contain [a-z0-9_] (normalized handle /
+    // lowercase hex wallet), so strip everything else. This also keeps commas,
+    // parens and dots out of the .or() filter grammar.
+    const safe = term.replace(/[^a-z0-9_]/g, "").slice(0, 64);
+    if (safe) {
+      q = q.or(
+        `x_username_normalized.ilike.%${safe}%,evm_wallet_normalized.ilike.%${safe}%`
+      );
+    }
   }
 
   if (opts.sort === "newest") {

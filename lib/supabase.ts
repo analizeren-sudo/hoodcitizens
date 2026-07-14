@@ -20,7 +20,6 @@ const key =
 export const isSupabaseConfigured = Boolean(url && key);
 
 if (!isSupabaseConfigured && process.env.NODE_ENV !== "production") {
-  // eslint-disable-next-line no-console
   console.warn(
     "[Hood Citizens] Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL " +
       "and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY in .env.local (see .env.example)."

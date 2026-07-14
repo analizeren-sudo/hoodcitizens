@@ -175,6 +175,7 @@ export default function WalletChecker() {
                     placeholder="0x…"
                     autoComplete="off"
                     spellCheck={false}
+                    maxLength={80}
                     aria-describedby="checker-result"
                     className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 font-mono text-sm text-white placeholder:text-muted/50 outline-none transition-all focus:border-hood-green/50 focus:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-hood-green/20"
                   />

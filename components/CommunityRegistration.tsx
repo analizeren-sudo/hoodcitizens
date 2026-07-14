@@ -653,6 +653,7 @@ export default function CommunityRegistration() {
                       onChange={(v) => setField("handle", v)}
                       onBlur={() => setTouched((t) => ({ ...t, handle: true }))}
                       error={showError("handle") ? errors.handle : null}
+                      maxLength={50}
                     />
                     <Field
                       label="EVM Wallet"
@@ -662,6 +663,7 @@ export default function CommunityRegistration() {
                       onBlur={() => setTouched((t) => ({ ...t, wallet: true }))}
                       error={showError("wallet") ? errors.wallet : null}
                       mono
+                      maxLength={80}
                     />
                     <Field
                       label="Tweet Link"
@@ -670,6 +672,7 @@ export default function CommunityRegistration() {
                       onChange={(v) => setField("tweet", v)}
                       onBlur={() => setTouched((t) => ({ ...t, tweet: true }))}
                       error={showError("tweet") ? errors.tweet : null}
+                      maxLength={400}
                     />
                     <Field
                       label="Comment Link"
@@ -683,6 +686,7 @@ export default function CommunityRegistration() {
                       onBlur={() => setTouched((t) => ({ ...t, comment: true }))}
                       error={showError("comment") ? errors.comment : null}
                       disabled={!commentRequired}
+                      maxLength={400}
                     />
 
                     {applicationsOpen === false && (
@@ -826,6 +830,7 @@ function Field({
   error,
   mono = false,
   disabled = false,
+  maxLength,
 }: {
   label: string;
   placeholder: string;
@@ -835,6 +840,7 @@ function Field({
   error?: string | null;
   mono?: boolean;
   disabled?: boolean;
+  maxLength?: number;
 }) {
   const id = label.toLowerCase().replace(/\s+/g, "-");
   return (
@@ -852,6 +858,7 @@ function Field({
         onBlur={onBlur}
         placeholder={placeholder}
         disabled={disabled}
+        maxLength={maxLength}
         aria-invalid={!!error}
         className={`w-full rounded-xl border bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-muted/50 outline-none transition-all focus:bg-white/[0.05] focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
           mono ? "font-mono" : ""
