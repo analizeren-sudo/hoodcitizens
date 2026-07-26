@@ -17,7 +17,7 @@ import { CONTRACT_ADDRESS } from "./config";
 /* -------------------------------------------------------------------------- */
 
 /** Numeric id of the Hood Citizens announcement post on X. */
-export const TARGET_POST_ID = "2077089668173078621";
+export const TARGET_POST_ID = "2081453806714343759";
 
 /** Canonical link to the announcement post. */
 export const TARGET_POST_URL = `https://x.com/HoodCitizens/status/${TARGET_POST_ID}`;
