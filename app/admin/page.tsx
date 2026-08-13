@@ -23,6 +23,7 @@ import {
   fetchApplications,
   fetchSiteSettings,
   fetchAllApproved,
+  fetchAllApplications,
   type Stats,
   type StatusFilter,
   type SortKey,
@@ -300,6 +301,37 @@ function Dashboard({
     }
   }
 
+  // Export EVERY application (pending + approved + rejected), full dataset.
+  async function exportAllApplications() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const all = await fetchAllApplications();
+      if (all.length === 0) {
+        showToast("error", "No applications to export.");
+        return;
+      }
+
+      const rowsCsv: (string | number | null)[][] = [
+        ["evm_wallet", "x_username", "created_at", "status", "tweet_url", "comment_url"],
+        ...all.map((a) => [
+          a.evm_wallet,
+          a.x_username,
+          a.created_at,
+          a.status,
+          a.tweet_url,
+          a.comment_url,
+        ]),
+      ];
+      downloadCsv("hoodcitizens-all-applications.csv", toCsv(rowsCsv));
+      showToast("success", "Export ready.");
+    } catch {
+      showToast("error", adminMessage("export_failed"));
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(count / pageSize));
 
   const statCards = useMemo(
@@ -412,6 +444,19 @@ function Dashboard({
                   <Download className="h-4 w-4" />
                 )}
                 Export Full Approved List
+              </button>
+              <button
+                type="button"
+                onClick={exportAllApplications}
+                disabled={exporting}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-white/15 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-white/30 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {exporting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                Export All Applications
               </button>
             </div>
           </div>

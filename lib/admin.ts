@@ -161,3 +161,32 @@ export async function fetchAllApproved(): Promise<Application[]> {
   }
   return all;
 }
+
+/**
+ * Fetch EVERY application regardless of status (pending / approved / rejected),
+ * paging through in chunks so the export is never capped at 1000 rows. Read-only
+ * and gated by the same admin SELECT RLS policy as the rest of the panel — no
+ * status filter is applied, so the full dataset is returned. Ordered oldest
+ * first for a stable, one-row-per-application export.
+ */
+export async function fetchAllApplications(): Promise<Application[]> {
+  const chunk = 1000;
+  const all: Application[] = [];
+  let page = 0;
+  // Hard ceiling to avoid an accidental infinite loop.
+  for (let guard = 0; guard < 1000; guard++) {
+    const from = page * chunk;
+    const to = from + chunk - 1;
+    const { data, error } = await supabase
+      .from("applications")
+      .select("*")
+      .order("created_at", { ascending: true })
+      .range(from, to);
+    if (error) throw error;
+    const rows = (data as Application[]) ?? [];
+    all.push(...rows);
+    if (rows.length < chunk) break;
+    page += 1;
+  }
+  return all;
+}
