@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import Marquee from "@/components/Marquee";
 import Navbar from "@/components/Navbar";
 import Hero from "@/components/Hero";
+import Countdown from "@/components/Countdown";
 import Stats from "@/components/Stats";
 import CommunityRegistration from "@/components/CommunityRegistration";
 import CharacterShowcase from "@/components/CharacterShowcase";
@@ -48,6 +49,7 @@ export default function LandingShell() {
         {/* subtle global grain */}
         <div className="pointer-events-none fixed inset-0 z-[1] grain opacity-[0.03] mix-blend-overlay" />
         <Hero />
+        <Countdown />
         <Stats />
         <CommunityRegistration />
         <CharacterShowcase />
