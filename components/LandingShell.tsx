@@ -7,7 +7,6 @@ import Navbar from "@/components/Navbar";
 import Hero from "@/components/Hero";
 import Countdown from "@/components/Countdown";
 import Stats from "@/components/Stats";
-import CommunityRegistration from "@/components/CommunityRegistration";
 import CharacterShowcase from "@/components/CharacterShowcase";
 import MintInfo from "@/components/MintInfo";
 import WalletChecker from "@/components/WalletChecker";
@@ -51,7 +50,6 @@ export default function LandingShell() {
         <Hero />
         <Countdown />
         <Stats />
-        <CommunityRegistration />
         <CharacterShowcase />
         <MintInfo />
         <WalletChecker />
