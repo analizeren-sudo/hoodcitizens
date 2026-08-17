@@ -649,6 +649,45 @@ function Stat({ label, value, sub, compact }: { label: string; value: string; su
 }
 
 /* -------------------------------------------------------------------------- */
+/*  NFT media (image or video)                                                */
+/* -------------------------------------------------------------------------- */
+// Prereveal media is currently video/*; post-reveal is image/*. Probe the
+// endpoint's Content-Type once, then render the matching element. Same
+// dimensions/object-fit either way. onError only fires on real media failure.
+const NFT_MEDIA_CLASS = "h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]";
+
+function NftMedia({ src, alt, onError }: { src: string; alt: string; onError: () => void }) {
+  const [kind, setKind] = useState<"image" | "video" | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(src, { method: "HEAD" })
+      .then((r) => {
+        if (!active) return;
+        const ct = r.headers.get("content-type") ?? "";
+        setKind(ct.startsWith("video/") ? "video" : "image");
+      })
+      .catch(() => active && setKind("image"));
+    return () => {
+      active = false;
+    };
+  }, [src]);
+
+  // Hold the neutral placeholder background until the probe resolves so a video
+  // src is never briefly loaded into an <img> (which would trip onError).
+  if (kind === null) return null;
+
+  if (kind === "video") {
+    return <video src={src} muted autoPlay loop playsInline onError={onError} className={NFT_MEDIA_CLASS} />;
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt={alt} loading="lazy" onError={onError} className={NFT_MEDIA_CLASS} />
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Citizen card                                                              */
 /* -------------------------------------------------------------------------- */
 function CitizenCard({
@@ -687,13 +726,10 @@ function CitizenCard({
     <div className={`card-hood group relative flex flex-col overflow-hidden transition-colors ${selected ? "border-hood-green/60" : ""}`}>
       <div className="relative aspect-square w-full overflow-hidden bg-white/[0.03]">
         {meta?.image && !imgFailed ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <NftMedia
             src={meta.image}
             alt={meta.name ?? `Hood Citizen #${tokenId}`}
-            loading="lazy"
             onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center">
