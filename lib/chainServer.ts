@@ -40,8 +40,25 @@ if (
 /** Optional lower bound for Transfer-log scans (contract deploy block). */
 const DEPLOY_BLOCK = BigInt(process.env.HC_NFT_DEPLOY_BLOCK ?? "0");
 
-const IPFS_GATEWAY =
-  process.env.NFT_IPFS_GATEWAY ?? "https://ipfs.io/ipfs/";
+/**
+ * Ordered IPFS gateways tried server-side with fallback. Public gateways are
+ * unevenly reachable by region (e.g. ipfs.io is throttled/blocked on some
+ * networks), so we never depend on a single one. Images are additionally
+ * proxied through our own origin (see fetchTokenImageResponse) so the browser
+ * loads them from this domain and never has to reach IPFS itself.
+ * Configurable via NFT_IPFS_GATEWAYS (comma-separated) or legacy NFT_IPFS_GATEWAY.
+ */
+const IPFS_GATEWAYS: string[] = (
+  process.env.NFT_IPFS_GATEWAYS ??
+  process.env.NFT_IPFS_GATEWAY ??
+  "https://gateway.pinata.cloud/ipfs/,https://ipfs.io/ipfs/,https://dweb.link/ipfs/,https://cloudflare-ipfs.com/ipfs/,https://w3s.link/ipfs/"
+)
+  .split(",")
+  .map((g) => g.trim())
+  .filter(Boolean)
+  .map((g) => (g.endsWith("/") ? g : g + "/"));
+
+const IPFS_GATEWAY = IPFS_GATEWAYS[0];
 
 let _client: ReturnType<typeof createPublicClient> | null = null;
 export function serverClient() {
@@ -188,15 +205,97 @@ export async function getTokenURIs(
   return out;
 }
 
-/** ipfs:// (and ar://) → an https gateway URL. */
+/** For an ipfs:// URI, the path (CID + optional subpath) after normalization. */
+function ipfsPath(uri: string): string {
+  return uri.slice("ipfs://".length).replace(/^ipfs\//, "");
+}
+
+/** ipfs:// (and ar://) → an https gateway URL (primary gateway). */
 export function resolveUri(uri: string): string {
   if (uri.startsWith("ipfs://")) {
-    return IPFS_GATEWAY + uri.slice("ipfs://".length).replace(/^ipfs\//, "");
+    return IPFS_GATEWAY + ipfsPath(uri);
   }
   if (uri.startsWith("ar://")) {
     return "https://arweave.net/" + uri.slice("ar://".length);
   }
   return uri;
+}
+
+/**
+ * Fetch a resource URI, trying every IPFS gateway in turn for ipfs:// URIs so a
+ * single slow/unreachable gateway never blanks content. Returns the first `ok`
+ * Response, or null. Non-IPFS URIs are fetched directly. `timeoutMs` bounds each
+ * attempt individually.
+ */
+async function fetchResourceWithFallback(
+  uri: string,
+  timeoutMs: number
+): Promise<Response | null> {
+  const candidates = uri.startsWith("ipfs://")
+    ? IPFS_GATEWAYS.map((g) => g + ipfsPath(uri))
+    : [resolveUri(uri)];
+  for (const url of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.ok) return res;
+    } catch {
+      /* try next gateway */
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a token's raw metadata JSON (via gateway fallback). Returns null on
+ * any failure so callers can degrade gracefully.
+ */
+async function fetchTokenMetadataJson(
+  tokenId: number
+): Promise<Record<string, unknown> | null> {
+  const uris = await getTokenURIs([tokenId]);
+  const uri = uris.get(tokenId);
+  if (!uri) return null;
+  const res = await fetchResourceWithFallback(uri, 6000);
+  if (!res) return null;
+  try {
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function rawImageUri(json: Record<string, unknown>): string | null {
+  return (
+    (json.image as string) ??
+    (json.image_url as string) ??
+    (json.imageUrl as string) ??
+    null
+  );
+}
+
+/**
+ * Stream a token's image through our own origin: resolves tokenURI → metadata →
+ * image URI, then fetches the image with gateway fallback. Returned so the
+ * /api/nft/image route can pipe the bytes from THIS domain — the browser never
+ * has to reach a public IPFS gateway (which are region-blocked for some users).
+ * Null on any failure.
+ */
+export async function fetchTokenImageResponse(
+  tokenId: number
+): Promise<Response | null> {
+  try {
+    const json = await fetchTokenMetadataJson(tokenId);
+    if (!json) return null;
+    const img = rawImageUri(json);
+    if (!img) return null;
+    return await fetchResourceWithFallback(img, 8000);
+  } catch {
+    return null;
+  }
 }
 
 export type NftMetadata = {
@@ -213,30 +312,16 @@ export type NftMetadata = {
 export async function fetchTokenMetadata(tokenId: number): Promise<NftMetadata> {
   const fallback: NftMetadata = { tokenId, name: null, image: null };
   try {
-    const uris = await getTokenURIs([tokenId]);
-    const uri = uris.get(tokenId);
-    if (!uri) return fallback;
+    const json = await fetchTokenMetadataJson(tokenId);
+    if (!json) return fallback;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    let json: Record<string, unknown>;
-    try {
-      const res = await fetch(resolveUri(uri), { signal: controller.signal });
-      if (!res.ok) return fallback;
-      json = (await res.json()) as Record<string, unknown>;
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const rawImage =
-      (json.image as string) ??
-      (json.image_url as string) ??
-      (json.imageUrl as string) ??
-      null;
+    const hasImage = !!rawImageUri(json);
     return {
       tokenId,
       name: (json.name as string) ?? null,
-      image: rawImage ? resolveUri(rawImage) : null,
+      // Serve the image through our own origin so the browser never depends on
+      // reaching a public IPFS gateway directly (region-blocked for some users).
+      image: hasImage ? `/api/nft/image?tokenId=${tokenId}` : null,
     };
   } catch {
     return fallback;
