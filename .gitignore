@@ -17,3 +17,4 @@ node_modules
 .env.local
 .env.production
 .vercel
+production_cron_secret.txt

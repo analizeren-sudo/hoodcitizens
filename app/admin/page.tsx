@@ -41,6 +41,7 @@ import { EXTERNAL_LINK_PROPS } from "@/lib/links";
 import { StatusBadge, CopyButton } from "@/components/admin/ui";
 import ApplicationModal from "@/components/admin/ApplicationModal";
 import SiteControls from "@/components/admin/SiteControls";
+import EcosystemMonitor from "@/components/admin/EcosystemMonitor";
 
 type Auth = "loading" | "unauthorized" | "ready";
 type Toast = { type: "success" | "error"; msg: string } | null;
@@ -386,6 +387,9 @@ function Dashboard({
       </header>
 
       <main className="container-hood space-y-6 py-6">
+        {/* Hood Citizens post-mint ecosystem monitoring (Genesis / Leaderboard / Missions / Profiles) */}
+        <EcosystemMonitor />
+
         {/* stat cards */}
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {statCards.map((c) => (

@@ -30,11 +30,21 @@ import {
   stake as apiStake,
   unstake as apiUnstake,
   fetchMetadata,
+  fetchGenesis,
   HubError,
   type WalletState,
   type ActivePosition,
   type NftMetadata,
+  type GenesisStatus,
 } from "@/lib/hubClient";
+import HubNav, { type HubTab } from "./HubNav";
+import Missions from "./Missions";
+import Leaderboard from "./Leaderboard";
+import Profile from "./Profile";
+import RecoveryBanner from "./RecoveryBanner";
+import GenesisBadge from "./GenesisBadge";
+
+const HUB_TABS: HubTab[] = ["citizens", "missions", "leaderboard", "profile"];
 
 const RECONCILE_MS = 60_000;
 const BACKEND_UNCONFIGURED_MSG = "Citizens Hub backend is not configured yet.";
@@ -99,6 +109,25 @@ export default function CitizensHub() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [pendingIds, setPendingIds] = useState<Set<number>>(new Set());
+  const [tab, setTab] = useState<HubTab>("citizens");
+  const [genesis, setGenesis] = useState<GenesisStatus | null>(null);
+  const [genesisAnchorMs, setGenesisAnchorMs] = useState(() => Date.now());
+
+  // Deep-link the active tab from ?tab= (e.g. the X OAuth callback returns to profile).
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t && (HUB_TABS as string[]).includes(t)) setTab(t as HubTab);
+  }, []);
+
+  const loadGenesis = useCallback(async () => {
+    try {
+      const g = await fetchGenesis();
+      setGenesis(g);
+      setGenesisAnchorMs(Date.now());
+    } catch {
+      /* non-fatal — badge/banner simply won't show */
+    }
+  }, []);
 
   const wrongChain = isConnected && chainId !== ROBINHOOD_CHAIN_ID;
   const authedWallet = snap?.state.wallet ?? null;
@@ -162,19 +191,24 @@ export default function CitizensHub() {
   // Reconcile on focus / visibility / interval while signed in.
   useEffect(() => {
     if (!sessionMatches) return;
-    const onFocus = () => void loadState();
+    void loadGenesis();
+    const refresh = () => {
+      void loadState();
+      void loadGenesis();
+    };
+    const onFocus = () => refresh();
     const onVis = () => {
-      if (document.visibilityState === "visible") void loadState();
+      if (document.visibilityState === "visible") refresh();
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVis);
-    const id = window.setInterval(() => void loadState(), RECONCILE_MS);
+    const id = window.setInterval(refresh, RECONCILE_MS);
     return () => {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVis);
       window.clearInterval(id);
     };
-  }, [sessionMatches, loadState]);
+  }, [sessionMatches, loadState, loadGenesis]);
 
   /* ---- actions ---- */
 
@@ -325,19 +359,35 @@ export default function CitizensHub() {
     );
 
   return (
-    <Shell wallet={address} onDisconnect={onDisconnect}>
-      {snap && view && (
-        <HubBody
-          snap={snap}
-          view={view}
-          selected={selected}
-          setSelected={setSelected}
-          pendingIds={pendingIds}
-          onStake={runStake}
-          onUnstake={runUnstake}
-          error={error}
+    <Shell wallet={address} onDisconnect={onDisconnect} genesisActive={genesis?.badgeActive}>
+      <HubNav tab={tab} onChange={setTab} />
+
+      {tab === "citizens" && snap && view && (
+        <>
+          <RecoveryBanner status={genesis} anchorMs={genesisAnchorMs} />
+          <HubBody
+            snap={snap}
+            view={view}
+            selected={selected}
+            setSelected={setSelected}
+            pendingIds={pendingIds}
+            onStake={runStake}
+            onUnstake={runUnstake}
+            error={error}
+            genesisActive={genesis?.badgeActive ?? false}
+          />
+        </>
+      )}
+
+      {tab === "missions" && (
+        <Missions
+          onClaimed={() => {
+            void loadState();
+          }}
         />
       )}
+      {tab === "leaderboard" && <Leaderboard wallet={address} />}
+      {tab === "profile" && <Profile wallet={address} />}
     </Shell>
   );
 }
@@ -349,10 +399,12 @@ function Shell({
   children,
   wallet,
   onDisconnect,
+  genesisActive,
 }: {
   children: React.ReactNode;
   wallet?: string;
   onDisconnect?: () => void;
+  genesisActive?: boolean;
 }) {
   return (
     <div className="min-h-screen bg-base text-white">
@@ -365,6 +417,7 @@ function Shell({
           </Link>
           {wallet && (
             <div className="flex items-center gap-2">
+              {genesisActive && <GenesisBadge active size="sm" className="hidden sm:inline-flex" />}
               <a
                 href={`${ROBINHOOD_EXPLORER_URL}/address/${wallet}`}
                 target="_blank"
@@ -524,6 +577,7 @@ function HubBody({
   onStake,
   onUnstake,
   error,
+  genesisActive,
 }: {
   snap: Snapshot;
   view: { positions: Map<number, ActivePosition>; owned: number[]; available: number[]; staked: number[] };
@@ -533,9 +587,12 @@ function HubBody({
   onStake: (ids: number[]) => void;
   onUnstake: (ids: number[]) => void;
   error: string | null;
+  genesisActive: boolean;
 }) {
   const { state, anchorMs } = snap;
-  const liveBalance = useLiveMicro(BigInt(state.balanceMicro), state.activeCount, anchorMs);
+  // Headline shows TOTAL HC (staking + one-time adjustments). Projection advances
+  // the staking portion; adjustments are a constant already baked into totalMicro.
+  const liveBalance = useLiveMicro(BigInt(state.totalMicro), state.activeCount, anchorMs);
 
   const toggle = (id: number) => {
     const next = new Set(selected);
@@ -552,7 +609,10 @@ function HubBody({
       {/* headline stats */}
       <div className="grid gap-4 md:grid-cols-4">
         <div className="card-hood p-6 md:col-span-2">
-          <div className="text-xs font-medium uppercase tracking-[0.24em] text-muted">HC Points Balance</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-medium uppercase tracking-[0.24em] text-muted">HC Points Balance</div>
+            <GenesisBadge active={genesisActive} size="sm" />
+          </div>
           <div className="mt-2 font-display text-5xl font-bold tracking-tight text-hood-green tabular-nums sm:text-6xl">
             {formatWholeHc(liveBalance)}
           </div>

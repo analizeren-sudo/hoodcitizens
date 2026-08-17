@@ -184,6 +184,29 @@ export async function verifyOwnership(
   return owned;
 }
 
+/**
+ * Current owner of each token id via a single batched ownerOf multicall.
+ * Returns tokenId → lowercased owner address (or null for nonexistent/burned).
+ * Used by the global Genesis reconcile: one call resolves all 489 owners.
+ */
+export async function ownersOf(tokenIds: number[]): Promise<Map<number, string | null>> {
+  const out = new Map<number, string | null>();
+  if (tokenIds.length === 0) return out;
+  for (let i = 0; i < tokenIds.length; i += SWEEP_PAGE) {
+    const page = tokenIds.slice(i, i + SWEEP_PAGE);
+    const contracts = page.map((id) => ({
+      ...CONTRACT,
+      functionName: "ownerOf" as const,
+      args: [BigInt(id)],
+    }));
+    const results = await serverClient().multicall({ contracts, allowFailure: true });
+    results.forEach((r, j) => {
+      out.set(page[j], r.status === "success" ? (r.result as string).toLowerCase() : null);
+    });
+  }
+  return out;
+}
+
 /** tokenURI for each id (null on failure). */
 export async function getTokenURIs(
   tokenIds: number[]

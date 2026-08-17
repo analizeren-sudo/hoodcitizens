@@ -12,7 +12,9 @@ export type ActivePosition = {
 export type WalletState = {
   wallet: string;
   serverTimeMs: number;
-  balanceMicro: string;
+  balanceMicro: string; // staking-only
+  adjustmentsMicro: string; // mission rewards etc.
+  totalMicro: string; // headline total = staking + adjustments
   activeCount: number;
   ratePerDay: number;
   ownedTokenIds: number[];
@@ -80,6 +82,130 @@ export async function stake(tokenIds: number[]): Promise<WalletState> {
 
 export async function unstake(tokenIds: number[]): Promise<WalletState> {
   return postJson<WalletState>("/api/hub/unstake", { tokenIds });
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Genesis / Profile / Missions / Leaderboard client wrappers                */
+/* -------------------------------------------------------------------------- */
+
+export type GenesisStatus = {
+  phase: "pre_activation" | "recovery" | "locked";
+  badgeActive: boolean;
+  state: string;
+  isOriginalMinter: boolean;
+  windowStartedAt: string | null;
+  windowEndsAt: string | null;
+  serverTimeMs: number;
+};
+
+export async function fetchGenesis(): Promise<GenesisStatus> {
+  const res = await fetch("/api/hub/genesis", { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  return res.json() as Promise<GenesisStatus>;
+}
+
+export type ProfileView = {
+  wallet: string;
+  totalMicro: string;
+  stakingMicro: string;
+  adjustmentsMicro: string;
+  stakedCount: number;
+  ownedCount: number;
+  genesis: { badgeActive: boolean; state: string };
+  rank: number | null;
+  profile: {
+    xUserId: string | null;
+    xUsername: string | null;
+    xAvatarUrl: string | null;
+    email: string | null;
+    emailVerified: boolean;
+  };
+};
+
+export async function fetchProfile(): Promise<ProfileView> {
+  const res = await fetch("/api/hub/profile", { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  return res.json() as Promise<ProfileView>;
+}
+
+export async function updateEmail(email: string): Promise<{ email: string | null }> {
+  const res = await fetch("/api/hub/profile", {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  return res.json() as Promise<{ email: string | null }>;
+}
+
+export async function disconnectX(): Promise<void> {
+  await fetch("/api/auth/x/disconnect", { method: "POST" });
+}
+
+/** Full-page redirect into the X OAuth consent flow. */
+export function connectXHref(): string {
+  return "/api/auth/x/start";
+}
+
+export type MissionView = {
+  key: string;
+  title: string;
+  description: string;
+  rewardMicro: string;
+  rewardHc: number;
+  state: "locked" | "ready" | "claimed";
+  eligible: boolean;
+  claimed: boolean;
+  sortOrder: number;
+};
+
+export async function fetchMissions(): Promise<MissionView[]> {
+  const res = await fetch("/api/hub/missions", { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  const body = (await res.json()) as { missions: MissionView[] };
+  return body.missions;
+}
+
+export async function claimMission(key: string): Promise<{ rewardMicro: string; missions: MissionView[] }> {
+  return postJson<{ rewardMicro: string; missions: MissionView[] }>("/api/hub/missions/claim", { key });
+}
+
+export type LeaderboardEntry = {
+  rank: number;
+  wallet: string;
+  pointsMicro: string;
+  stakedCount: number;
+  isGenesis: boolean;
+  xUsername: string | null;
+};
+
+export type LeaderboardPage = {
+  snapshotId: string | null;
+  computedAt: string | null;
+  totalRanked: number;
+  entries: LeaderboardEntry[];
+  you: LeaderboardEntry | null;
+};
+
+export async function fetchLeaderboard(limit = 100, offset = 0): Promise<LeaderboardPage> {
+  const res = await fetch(`/api/hub/leaderboard?limit=${limit}&offset=${offset}`, { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  return res.json() as Promise<LeaderboardPage>;
 }
 
 const metaCache = new Map<number, NftMetadata>();

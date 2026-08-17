@@ -38,12 +38,27 @@ export type ActivePosition = {
 export type WalletState = {
   wallet: string;
   serverTimeMs: number;
-  balanceMicro: string;
+  balanceMicro: string; // staking-only (unchanged meaning)
+  adjustmentsMicro: string; // one-time mission rewards etc.
+  totalMicro: string; // balanceMicro + adjustmentsMicro (the headline total)
   activeCount: number;
   ratePerDay: number; // HC / day across active positions
   ownedTokenIds: number[];
   positions: ActivePosition[];
 };
+
+/** Sum of a wallet's point adjustments (mission rewards) in micro-HC. */
+export async function getAdjustmentsMicro(walletInput: string): Promise<bigint> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  const { data, error } = await supabaseAdmin()
+    .from("hc_points_adjustments")
+    .select("amount_micro")
+    .eq("wallet", wallet);
+  if (error) return 0n;
+  let sum = 0n;
+  for (const r of (data ?? []) as { amount_micro: string }[]) sum += BigInt(r.amount_micro || "0");
+  return sum;
+}
 
 function toMs(iso: string): number {
   return new Date(iso).getTime();
@@ -112,6 +127,8 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
   let balance = 0n;
   for (const p of fresh) balance += positionEarnedMicro(p, nowMs);
 
+  const adjustments = await getAdjustmentsMicro(wallet);
+
   const outPositions: ActivePosition[] = freshActive.map((p) => ({
     tokenId: p.token_id,
     stakedAtMs: toMs(p.staked_at),
@@ -122,11 +139,56 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
     wallet,
     serverTimeMs: nowMs,
     balanceMicro: balance.toString(),
+    adjustmentsMicro: adjustments.toString(),
+    totalMicro: (balance + adjustments).toString(),
     activeCount: freshActive.length,
     ratePerDay: freshActive.length * HC_POINTS_PER_NFT_PER_DAY,
     ownedTokenIds: owned,
     positions: outPositions,
   };
+}
+
+/**
+ * Per-wallet staking totals for the leaderboard. READ-ONLY: computes each
+ * position's live micro-HC (settled + accrual, same math as the Hub) WITHOUT
+ * settling or mutating anything. A wallet that lost ownership since its last
+ * settle is reconciled on its next Hub load, not here.
+ */
+export type StakingLeaderboardRow = {
+  wallet: string;
+  stakingMicro: string;
+  stakedCount: number;
+  firstStakedAtMs: number | null;
+};
+
+export async function getStakingLeaderboardRows(): Promise<StakingLeaderboardRow[]> {
+  const nowMs = Date.now();
+  const { data, error } = await supabaseAdmin()
+    .from("hc_staking_positions")
+    .select("wallet, token_id, status, staked_at, last_settled_at, settled_micro")
+    .eq("contract", CONTRACT);
+  if (error) throw new Error("ledger_read_failed");
+
+  const rows = (data ?? []) as unknown as (PositionRow & { wallet: string })[];
+  const byWallet = new Map<string, { micro: bigint; active: number; firstMs: number | null }>();
+  for (const p of rows) {
+    const key = p.wallet;
+    const agg = byWallet.get(key) ?? { micro: 0n, active: 0, firstMs: null };
+    agg.micro += positionEarnedMicro(p, nowMs);
+    if (p.status === "active") {
+      agg.active += 1;
+      const sMs = toMs(p.staked_at);
+      if (agg.firstMs == null || sMs < agg.firstMs) agg.firstMs = sMs;
+    }
+    byWallet.set(key, agg);
+  }
+
+  return Array.from(byWallet.entries()).map(([wallet, agg]) => ({
+    wallet,
+    stakingMicro: agg.micro.toString(),
+    stakedCount: agg.active,
+    firstStakedAtMs: agg.firstMs,
+  }));
 }
 
 /**
