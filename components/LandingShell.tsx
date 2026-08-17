@@ -9,6 +9,7 @@ import Countdown from "@/components/Countdown";
 import Stats from "@/components/Stats";
 import CharacterShowcase from "@/components/CharacterShowcase";
 import MintInfo from "@/components/MintInfo";
+import Hoodmap from "@/components/Hoodmap";
 import WalletChecker from "@/components/WalletChecker";
 import Faq from "@/components/Faq";
 import Footer from "@/components/Footer";
@@ -52,6 +53,7 @@ export default function LandingShell() {
         <Stats />
         <CharacterShowcase />
         <MintInfo />
+        <Hoodmap />
         <WalletChecker />
         <Faq />
       </main>

@@ -12,6 +12,7 @@ import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
 const NAV = [
   { label: "About", href: LINKS.about },
   { label: "Citizens", href: LINKS.citizens },
+  { label: "Hoodmap", href: LINKS.hoodmap },
   { label: "Wallet Checker", href: LINKS.walletChecker },
   { label: "FAQ", href: LINKS.faq },
 ];

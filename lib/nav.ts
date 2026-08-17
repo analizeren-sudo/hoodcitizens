@@ -17,6 +17,7 @@ export const SITE_ROUTES: SiteRoute[] = [
   { path: "/", section: null, label: "Home", inHeader: false },
   { path: "/about", section: "about", label: "About", inHeader: true },
   { path: "/citizens", section: "citizens", label: "Citizens", inHeader: true },
+  { path: "/hoodmap", section: "hoodmap", label: "Hoodmap", inHeader: true },
   { path: "/gtd-wl", section: "gtd-wl", label: "GTD WL", inHeader: false },
   {
     path: "/wallet-checker",

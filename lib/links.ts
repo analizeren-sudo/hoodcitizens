@@ -43,6 +43,8 @@ export const LINKS = {
   // anchor since there is no dedicated /mint route.
   about: "/about",
   citizens: "/citizens",
+  hoodmap: "/hoodmap",
+  hoodmapVision: "/hoodmap/vision",
   registration: "/gtd-wl",
   walletChecker: "/wallet-checker",
   faq: "/faq",
