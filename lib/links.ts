@@ -31,6 +31,7 @@ export const FOLLOW_URL = `https://twitter.com/intent/follow?screen_name=HoodCit
 export const LINKS = {
   home: "/",
   xProfile: "https://x.com/hoodcitizens",
+  opensea: "https://opensea.io/collection/hood-citizens-nfts",
   robinhoodChain: "https://robinhood.com/us/en/chain/",
   pinnedTweet: TARGET_POST_URL,
   contract: CONTRACT_ADDRESS,

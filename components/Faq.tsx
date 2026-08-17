@@ -1,15 +1,16 @@
 "use client";
 
 import { useState, useId, ReactNode } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { Plus, ExternalLink } from "lucide-react";
 import Reveal from "./ui/Reveal";
 import RevealHeading from "./ui/RevealHeading";
 import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
 
-const XLink = ({ children }: { children: ReactNode }) => (
+const OpenSeaLink = ({ children }: { children: ReactNode }) => (
   <a
-    href={LINKS.xProfile}
+    href={LINKS.opensea}
     {...EXTERNAL_LINK_PROPS}
     className="inline-flex items-center gap-1 font-semibold text-hood-green transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
   >
@@ -26,23 +27,36 @@ const FAQS: Faq[] = [
     a: "Yes. Hood Citizens is a free mint. Users only cover the standard Robinhood Chain network transaction fee.",
   },
   {
-    q: "Is there a whitelist?",
-    a: "Yes. Approved GTD WL wallets receive guaranteed access during the dedicated GTD mint window. Any remaining supply will become available during the public mint.",
+    q: "What is Citizens Hub?",
+    a: "Citizens Hub is the holder dashboard for Hood Citizens. Connect your wallet to view your Citizens and access holder features.",
   },
   {
-    q: "Does applying guarantee approval?",
-    a: "No. Applications and community tasks are reviewed manually. Once approved, the submitted wallet receives guaranteed access during the GTD mint window.",
-  },
-  {
-    q: "Why should I apply for GTD WL?",
-    a: "Approved wallets receive guaranteed mint access before the public mint begins.",
-  },
-  {
-    q: "When is mint?",
+    q: "Where can I view the collection?",
     a: (
       <>
-        The GTD mint window and public mint time will be announced through the
-        official <XLink>Hood Citizens X account</XLink>.
+        Hood Citizens can be viewed on{" "}
+        <OpenSeaLink>OpenSea</OpenSeaLink>.
+      </>
+    ),
+  },
+  {
+    q: "What network is Hood Citizens on?",
+    a: "Hood Citizens is built on Robinhood Chain.",
+  },
+  {
+    q: "What is the Hoodmap?",
+    a: (
+      <>
+        The Hoodmap outlines the long-term direction of the Hood Citizens
+        ecosystem.{" "}
+        <Link
+          href={LINKS.hoodmap}
+          scroll={false}
+          className="font-semibold text-hood-green transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+        >
+          View the Hoodmap
+        </Link>
+        .
       </>
     ),
   },

@@ -13,6 +13,8 @@ type Props = {
   withArrow?: boolean;
   onClick?: () => void;
   strength?: number;
+  target?: string;
+  rel?: string;
 };
 
 export default function MagneticButton({
@@ -23,6 +25,8 @@ export default function MagneticButton({
   withArrow = false,
   onClick,
   strength = 0.35,
+  target,
+  rel,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const x = useMotionValue(0);
@@ -92,7 +96,7 @@ export default function MagneticButton({
       );
     }
     return (
-      <a href={href} onClick={onClick} className="inline-block">
+      <a href={href} onClick={onClick} target={target} rel={rel} className="inline-block">
         {content}
       </a>
     );

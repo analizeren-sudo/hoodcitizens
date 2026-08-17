@@ -11,7 +11,6 @@ import {
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useIsomorphicLayoutEffect } from "@/lib/useIsomorphicLayoutEffect";
-import { MINT_LIVE } from "@/lib/config";
 import { LINKS } from "@/lib/links";
 import MagneticButton from "./ui/MagneticButton";
 import HeroCarousel from "./HeroCarousel";
@@ -154,26 +153,18 @@ export default function Hero() {
           </p>
 
           <div data-hero-fade className="mt-9 flex flex-wrap items-center gap-4">
-            <MagneticButton href={LINKS.registration} withArrow>
-              Submit for GTD WL
+            <MagneticButton href={LINKS.citizens} withArrow>
+              Enter Citizens Hub
             </MagneticButton>
 
-            {MINT_LIVE ? (
-              <MagneticButton href={LINKS.mint} variant="outline">
-                Mint Now
-              </MagneticButton>
-            ) : (
-              <button
-                type="button"
-                disabled
-                aria-disabled="true"
-                title="Mint is not live yet"
-                className="inline-flex cursor-not-allowed items-center gap-2 rounded-full border border-white/10 bg-white/[0.02] px-8 py-4 text-sm font-semibold uppercase tracking-[0.14em] text-muted/60"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-hood-green/50" />
-                Mint Soon
-              </button>
-            )}
+            <MagneticButton
+              href={LINKS.opensea}
+              variant="outline"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View on OpenSea
+            </MagneticButton>
           </div>
         </div>
 

@@ -191,18 +191,26 @@ export default function CharacterShowcase() {
           ))}
         </div>
 
-        {/* compact closing CTA — leads straight into the GTD WL application */}
+        {/* compact closing CTA — leads into the Citizens Hub and the collection */}
         <Reveal delay={0.05}>
           <div className="mx-auto mt-10 flex max-w-xl flex-col items-center gap-4 text-center">
             <p className="font-display text-2xl font-bold uppercase tracking-tight text-white sm:text-3xl">
               We are the <span className="text-hood-green">Citizens.</span>
             </p>
             <p className="text-sm text-muted">
-              Secure your place among the founding 3,333.
+              Explore the founding Citizens of the Hood.
             </p>
             <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
-              <MagneticButton href={LINKS.registration} withArrow>
-                Apply for GTD WL
+              <MagneticButton href={LINKS.citizens} withArrow>
+                Enter Citizens Hub
+              </MagneticButton>
+              <MagneticButton
+                href={LINKS.opensea}
+                variant="outline"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View on OpenSea
               </MagneticButton>
               <CitizensGallery />
             </div>

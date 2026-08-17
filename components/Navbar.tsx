@@ -6,10 +6,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Menu, X } from "lucide-react";
-import { MINT_LIVE } from "@/lib/config";
-import { LINKS } from "@/lib/links";
+import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
 import { HEADER_ROUTES } from "@/lib/nav";
-import MagneticButton from "./ui/MagneticButton";
 
 type NavItem = { label: string; href: string; external?: boolean };
 
@@ -18,8 +16,8 @@ const NAV_LINKS: NavItem[] = [
   { label: "X", href: LINKS.xProfile, external: true },
 ];
 
-/** Mint entry point — active button when live, muted "MINT SOON" otherwise. */
-function MintControl({
+/** Primary CTA — sends visitors to the live collection on OpenSea. */
+function OpenSeaControl({
   className = "",
   full = false,
   onClick,
@@ -28,32 +26,18 @@ function MintControl({
   full?: boolean;
   onClick?: () => void;
 }) {
-  if (MINT_LIVE) {
-    return (
-      <MagneticButton
-        href="#mint"
-        className={className}
-        withArrow
-        onClick={onClick}
-      >
-        Mint Now
-      </MagneticButton>
-    );
-  }
-  // Not live yet — a passive control that never navigates.
   return (
-    <button
-      type="button"
-      disabled
-      aria-disabled="true"
-      title="Mint is not live yet"
-      className={`inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-6 py-2.5 text-sm font-semibold uppercase tracking-[0.14em] text-muted/70 ${
+    <a
+      href={LINKS.opensea}
+      {...EXTERNAL_LINK_PROPS}
+      onClick={onClick}
+      aria-label="View Hood Citizens on OpenSea"
+      className={`inline-flex items-center justify-center gap-2 rounded-full bg-hood-green px-6 py-2.5 text-sm font-semibold uppercase tracking-[0.14em] text-black transition-colors hover:bg-[#d6ff33] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60 ${
         full ? "w-full" : ""
       } ${className}`}
     >
-      <span className="h-1.5 w-1.5 rounded-full bg-hood-green/50" />
-      Mint Soon
-    </button>
+      View on OpenSea
+    </a>
   );
 }
 
@@ -147,7 +131,7 @@ export default function Navbar() {
                 </Link>
               );
             })}
-            <MintControl />
+            <OpenSeaControl />
           </div>
 
           <button
@@ -223,7 +207,7 @@ export default function Navbar() {
                 );
               })}
               <div className="mt-8">
-                <MintControl full onClick={() => setOpen(false)} />
+                <OpenSeaControl full onClick={() => setOpen(false)} />
               </div>
             </div>
           </motion.div>

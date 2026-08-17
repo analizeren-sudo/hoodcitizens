@@ -11,9 +11,8 @@ import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
 
 const NAV = [
   { label: "About", href: LINKS.about },
-  { label: "Citizens", href: LINKS.citizens },
+  { label: "Citizens Hub", href: LINKS.citizens },
   { label: "Hoodmap", href: LINKS.hoodmap },
-  { label: "Wallet Checker", href: LINKS.walletChecker },
   { label: "FAQ", href: LINKS.faq },
 ];
 
@@ -171,6 +170,16 @@ export default function Footer() {
                   className="rounded text-sm text-white/80 transition-colors hover:text-hood-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
                 >
                   X (Twitter)
+                </a>
+              </li>
+              <li>
+                <a
+                  href={LINKS.opensea}
+                  {...EXTERNAL_LINK_PROPS}
+                  aria-label="View Hood Citizens on OpenSea"
+                  className="rounded text-sm text-white/80 transition-colors hover:text-hood-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+                >
+                  OpenSea
                 </a>
               </li>
               <li>

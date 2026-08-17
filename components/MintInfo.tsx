@@ -1,6 +1,6 @@
 "use client";
 
-import { Globe, ShieldCheck, Wallet, Fuel, Twitter, ExternalLink } from "lucide-react";
+import { Globe, Wallet, Boxes, Store, ExternalLink } from "lucide-react";
 import { motion } from "framer-motion";
 import RevealHeading from "./ui/RevealHeading";
 import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
@@ -19,26 +19,21 @@ const POINTS: Point[] = [
     desc: "Claiming a Citizen is free. Users only cover the standard Robinhood Chain network fee.",
   },
   {
-    icon: ShieldCheck,
-    title: "GTD WL + Public Mint",
-    desc: "Approved wallets mint during the GTD window. Any remaining supply opens to the public.",
-  },
-  {
     icon: Wallet,
     title: "One Citizen per wallet",
     desc: "One wallet can mint a maximum of one Hood Citizen.",
   },
   {
-    icon: Fuel,
-    title: "Only the network fee",
-    desc: "Users only cover the standard Robinhood Chain transaction fee.",
+    icon: Boxes,
+    title: "Robinhood Chain",
+    desc: "Built natively on Robinhood Chain.",
     link: { label: "Robinhood Chain", href: LINKS.robinhoodChain },
   },
   {
-    icon: Twitter,
-    title: "Mint date announced on X",
-    desc: "The official GTD and public mint times will be announced on the Hood Citizens X account.",
-    link: { label: "@hoodcitizens on X", href: LINKS.xProfile },
+    icon: Store,
+    title: "Collection",
+    desc: "View and trade Hood Citizens on OpenSea.",
+    link: { label: "View on OpenSea", href: LINKS.opensea },
   },
 ];
 
@@ -70,11 +65,11 @@ export default function MintInfo() {
                 className="mt-4 font-display text-5xl font-bold uppercase tracking-tightest sm:text-6xl md:text-7xl"
               />
               <p className="mt-6 max-w-md text-lg leading-relaxed text-muted">
-                Approved GTD WL wallets receive guaranteed access during the GTD
-                mint window. Any remaining supply opens to the public mint.
+                Hood Citizens is the genesis NFT collection of the Hood, built
+                on Robinhood Chain.
               </p>
               <p className="mt-4 max-w-md text-sm leading-relaxed text-muted/80">
-                3,333 citizens will form the founding population of the Hood.
+                3,333 Citizens form the founding population of the ecosystem.
               </p>
             </motion.div>
 
