@@ -12,6 +12,7 @@ import {
   invalidateOwnership,
   verifyOwnership,
   getTransferOutTimestamp,
+  getListedTokenIds,
 } from "./chainServer";
 import { HC_CONTRACT } from "./chain";
 import { HC_POINTS_PER_NFT_PER_DAY } from "./hoodmap";
@@ -83,10 +84,18 @@ function positionEarnedMicro(p: PositionRow, nowMs: number): bigint {
 }
 
 /**
- * Reconcile ownership then return the authoritative wallet state.
- * Any active position whose token the wallet no longer owns on-chain is
- * settled (best-effort to transfer time, else conservatively to last settle)
- * and closed — future accrual stops immediately.
+ * Reconcile ownership + marketplace listings, then return the authoritative
+ * wallet state. Two independent auto-unstake reconcilers run here — the ONLY
+ * thing either does is STOP FUTURE ACCRUAL; already-earned points (settled_micro
+ * on every past/closed position, plus adjustments) are never touched:
+ *
+ *   (a) Sale / transfer: any active position whose token the wallet no longer
+ *       owns on-chain is settled (best-effort to the transfer time, else
+ *       conservatively to its last settle) and closed. Guaranteed.
+ *   (b) Listing: any still-owned active position that has been delegated to a
+ *       configured marketplace operator (listed for sale) is settled to NOW —
+ *       the holder still owns it, so it keeps every point up to detection — and
+ *       closed. Inert unless HC_MARKETPLACE_OPERATORS is configured.
  */
 export async function getWalletState(walletInput: string): Promise<WalletState> {
   const wallet = getAddress(walletInput).toLowerCase();
@@ -101,7 +110,7 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
   const positions = await fetchPositions(wallet);
   const active = positions.filter((p) => p.status === "active");
 
-  // 3) reconcile: close any active position no longer owned
+  // 3a) reconcile sale/transfer: close any active position no longer owned
   const lost = active.filter((p) => !ownedSet.has(p.token_id));
   for (const p of lost) {
     let effectiveIso = p.last_settled_at; // conservative default (no extra credit)
@@ -120,8 +129,26 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
     });
   }
 
-  // 4) recompute from fresh state
-  const fresh = lost.length > 0 ? await fetchPositions(wallet) : positions;
+  // 3b) reconcile listing: auto-unstake still-owned positions listed for sale.
+  //     Returns an empty set (no RPC) when listing detection is not configured.
+  const stillActive = active.filter((p) => ownedSet.has(p.token_id));
+  const listed =
+    stillActive.length > 0
+      ? await getListedTokenIds(wallet, stillActive.map((p) => p.token_id))
+      : new Set<number>();
+  for (const p of stillActive) {
+    if (!listed.has(p.token_id)) continue;
+    // Full credit up to now: ownership is intact, only future accrual stops.
+    await supabaseAdmin().rpc("hc_close_listed", {
+      p_id: p.id,
+      p_now: nowIso,
+      p_micro_per_day: RATE,
+    });
+  }
+
+  // 4) recompute from fresh state if either reconciler closed anything
+  const changed = lost.length > 0 || listed.size > 0;
+  const fresh = changed ? await fetchPositions(wallet) : positions;
   const freshActive = fresh.filter((p) => p.status === "active");
 
   let balance = 0n;

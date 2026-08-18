@@ -12,6 +12,10 @@
 import "server-only";
 import { createPublicClient, http, getAddress, parseAbiItem, type Address } from "viem";
 import { robinhoodChain, HC_CONTRACT, HC_NFT_ABI } from "./chain";
+import {
+  parseMarketplaceOperators,
+  computeListedTokenIds,
+} from "./listingDetection";
 
 /** Public, rate-limited fallback. Production should set ROBINHOOD_RPC_URL. */
 const PUBLIC_FALLBACK_RPC = "https://rpc.mainnet.chain.robinhood.com";
@@ -349,6 +353,99 @@ export async function fetchTokenMetadata(tokenId: number): Promise<NftMetadata> 
   } catch {
     return fallback;
   }
+}
+
+/* --------------------------------------------------------------------------
+ * Marketplace listing detection (OpenSea / Seaport et al).
+ *
+ * A listing on a Seaport-style marketplace is an OFF-CHAIN signed order — it
+ * neither emits an event nor moves the NFT. The only reliable on-chain signal
+ * that a staked Citizen can be SOLD right now is an APPROVAL to that
+ * marketplace's transfer conduit/operator. We read that approval and treat it as
+ * the listing signal (see lib/listingDetection.ts for why this is the strongest
+ * proxy available from an RPC, and why it is intentionally a superset).
+ *
+ * DISABLED by default: with no HC_MARKETPLACE_OPERATORS configured this makes
+ * ZERO extra RPC calls and flags nothing — the guaranteed transfer/sale
+ * auto-unstake path is then the only reconciler that runs. Configure the real
+ * marketplace conduit address(es) here once known to turn listing auto-unstake
+ * on without any code change.
+ * -------------------------------------------------------------------------- */
+
+/** Configured marketplace operator/conduit addresses (lowercased, validated). */
+export function marketplaceOperators(): string[] {
+  return parseMarketplaceOperators(process.env.HC_MARKETPLACE_OPERATORS);
+}
+
+/**
+ * Of `tokenIds` (the wallet's currently-active staked tokens), which are listed
+ * for sale — i.e. delegated to a configured marketplace operator? Returns an
+ * empty set instantly (no RPC) when listing detection is not configured.
+ */
+export async function getListedTokenIds(
+  owner: string,
+  tokenIds: number[]
+): Promise<Set<number>> {
+  const operators = marketplaceOperators();
+  if (operators.length === 0 || tokenIds.length === 0) return new Set();
+
+  const who = getAddress(owner);
+  const client = serverClient();
+
+  // 1) isApprovedForAll(owner, operator) for each configured operator (few).
+  const approvedForAllOperators: string[] = [];
+  try {
+    const results = await client.multicall({
+      contracts: operators.map((op) => ({
+        ...CONTRACT,
+        functionName: "isApprovedForAll" as const,
+        args: [who, getAddress(op)],
+      })),
+      allowFailure: true,
+    });
+    results.forEach((r, i) => {
+      if (r.status === "success" && r.result === true) {
+        approvedForAllOperators.push(operators[i]);
+      }
+    });
+  } catch {
+    /* approval reads unavailable — fall through with what we have */
+  }
+
+  // 2) Only if not approved-for-all do we need per-token getApproved.
+  let perTokenApprovedOperator: Map<number, string | null> | undefined;
+  if (approvedForAllOperators.length === 0) {
+    perTokenApprovedOperator = new Map();
+    for (let i = 0; i < tokenIds.length; i += SWEEP_PAGE) {
+      const page = tokenIds.slice(i, i + SWEEP_PAGE);
+      try {
+        const results = await client.multicall({
+          contracts: page.map((id) => ({
+            ...CONTRACT,
+            functionName: "getApproved" as const,
+            args: [BigInt(id)],
+          })),
+          allowFailure: true,
+        });
+        results.forEach((r, j) => {
+          perTokenApprovedOperator!.set(
+            page[j],
+            r.status === "success" ? (r.result as string).toLowerCase() : null
+          );
+        });
+      } catch {
+        /* leave this page unresolved (treated as not-approved) */
+      }
+    }
+  }
+
+  const listed = computeListedTokenIds({
+    tokenIds,
+    approvedForAllOperators,
+    perTokenApprovedOperator,
+    operators,
+  });
+  return new Set(listed);
 }
 
 /**

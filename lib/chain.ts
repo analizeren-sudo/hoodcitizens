@@ -102,6 +102,26 @@ export const HC_NFT_ABI = [
     inputs: [{ name: "tokenId", type: "uint256" }],
     outputs: [{ type: "string" }],
   },
+  // Read-only approval getters. Used ONLY to detect that a staked Citizen has
+  // been delegated to a marketplace conduit for sale (see lib/listingDetection).
+  // No write methods are ever added here — the server never moves an NFT.
+  {
+    type: "function",
+    name: "isApprovedForAll",
+    stateMutability: "view",
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "operator", type: "address" },
+    ],
+    outputs: [{ type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "getApproved",
+    stateMutability: "view",
+    inputs: [{ name: "tokenId", type: "uint256" }],
+    outputs: [{ type: "address" }],
+  },
   {
     type: "event",
     name: "Transfer",

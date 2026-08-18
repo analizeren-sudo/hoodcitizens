@@ -640,6 +640,12 @@ function HubBody({
         </p>
       )}
 
+      {/* auto-unstake notice */}
+      <p className="mt-5 flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-xs leading-relaxed text-muted">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-hood-green/70" />
+        <span>Selling or transferring a staked Citizen automatically unstakes it. Points already earned remain yours.</span>
+      </p>
+
       {/* my citizens */}
       <div className="mt-12 flex flex-wrap items-end justify-between gap-4">
         <h2 className="font-display text-3xl font-bold uppercase tracking-tight sm:text-4xl">My Citizens</h2>
