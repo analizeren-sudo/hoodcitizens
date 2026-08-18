@@ -88,10 +88,18 @@ export async function unstake(tokenIds: number[]): Promise<WalletState> {
 /*  Genesis / Profile / Missions / Leaderboard client wrappers                */
 /* -------------------------------------------------------------------------- */
 
+export type GenesisState =
+  | "none"
+  | "recovery_eligible"
+  | "recovery_pending"
+  | "locked_active"
+  | "ineligible"
+  | "permanently_revoked";
+
 export type GenesisStatus = {
   phase: "pre_activation" | "recovery" | "locked";
   badgeActive: boolean;
-  state: string;
+  state: GenesisState;
   isOriginalMinter: boolean;
   windowStartedAt: string | null;
   windowEndsAt: string | null;

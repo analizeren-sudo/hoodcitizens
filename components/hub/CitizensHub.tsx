@@ -41,7 +41,7 @@ import HubNav, { type HubTab } from "./HubNav";
 import Missions from "./Missions";
 import Leaderboard from "./Leaderboard";
 import Profile from "./Profile";
-import RecoveryBanner from "./RecoveryBanner";
+import GenesisPanel from "./GenesisPanel";
 import GenesisBadge from "./GenesisBadge";
 
 const HUB_TABS: HubTab[] = ["citizens", "missions", "leaderboard", "profile"];
@@ -364,7 +364,7 @@ export default function CitizensHub() {
 
       {tab === "citizens" && snap && view && (
         <>
-          <RecoveryBanner status={genesis} anchorMs={genesisAnchorMs} />
+          <GenesisPanel status={genesis} anchorMs={genesisAnchorMs} />
           <HubBody
             snap={snap}
             view={view}
