@@ -10,7 +10,7 @@
  * over-credit. The same functions run on the server (authoritative) and the
  * client (visual projection between syncs).
  */
-import { HC_POINTS_PER_NFT_PER_DAY, SECONDS_PER_DAY } from "./hoodmap";
+import { HC_POINTS_PER_NFT_PER_DAY, SECONDS_PER_DAY } from "./hoodmap.ts";
 
 /** Micro-HC per whole HC. Sub-point precision without floats. */
 export const MICRO_PER_HC = 1_000_000n;
@@ -35,6 +35,57 @@ export function accrueMicro(
   const count = typeof nftCount === "bigint" ? nftCount : BigInt(nftCount);
   if (count <= 0n) return 0n;
   return (secs * MICRO_PER_DAY_PER_NFT * count) / SECONDS_PER_DAY_BI;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Wallet balance ledger — the ONE place a set of positions becomes a         */
+/*  balance. Pure + integer-exact so the invariants below are unit-testable    */
+/*  (tests/points.test.ts) and shared verbatim by the server (lib/hcLedger).   */
+/*                                                                             */
+/*  Invariants encoded here:                                                   */
+/*   • Points live on the position (keyed by wallet), never on the NFT — a     */
+/*     CLOSED position keeps exactly its banked `settledMicro` forever, so     */
+/*     unstaking / selling / transferring never removes earned points and      */
+/*     never hands them to anyone else.                                        */
+/*   • Only an ACTIVE position accrues, and only from its own `lastSettledMs`  */
+/*     forward — re-staking opens a NEW position, so there is no retroactive   */
+/*     accrual for the idle gap.                                               */
+/*   • A wallet's balance is the SUM over its positions; each position is one  */
+/*     NFT for one non-overlapping interval, so multiple staked Citizens add   */
+/*     linearly and the same NFT is never double-counted.                      */
+/*   • Accrual is floored (accrueMicro), so the ledger never over-credits.     */
+/* -------------------------------------------------------------------------- */
+
+/** A position reduced to the only fields the balance math needs. */
+export type LedgerPosition = {
+  status: "active" | "closed";
+  /** Banked micro-HC already settled onto this position. */
+  settledMicro: bigint;
+  /** ms-since-epoch the position was last settled to. */
+  lastSettledMs: number;
+};
+
+/**
+ * Live micro-HC for ONE position at `nowMs`.
+ *   • closed → the banked `settledMicro` only (frozen; never accrues again).
+ *   • active → banked + floored accrual for the whole seconds since last settle.
+ * A `nowMs` earlier than the last settle credits nothing (never negative).
+ */
+export function positionBalanceMicro(p: LedgerPosition, nowMs: number): bigint {
+  if (p.status !== "active") return p.settledMicro;
+  const elapsedSec = Math.floor((nowMs - p.lastSettledMs) / 1000);
+  return p.settledMicro + accrueMicro(elapsedSec, 1);
+}
+
+/**
+ * A wallet's authoritative staking balance in micro-HC: the sum of every one of
+ * its positions (active + closed) at `nowMs`. This is the value the Hub headline
+ * and the leaderboard rank on — never anything the browser supplies.
+ */
+export function walletStakingMicro(positions: LedgerPosition[], nowMs: number): bigint {
+  let sum = 0n;
+  for (const p of positions) sum += positionBalanceMicro(p, nowMs);
+  return sum;
 }
 
 /** Whole HC (floored) from a micro-HC amount, for the headline number. */

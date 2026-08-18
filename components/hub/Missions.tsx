@@ -66,7 +66,9 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
       <div className="flex items-end justify-between gap-4">
         <div>
           <h2 className="font-display text-3xl font-bold uppercase tracking-tight sm:text-4xl">Missions</h2>
-          <p className="mt-1 text-sm text-muted">One-time HC rewards for participating in the Hood.</p>
+          <p className="mt-1 text-sm text-muted">
+            One-time HC rewards for participating in the Hood. Each reward is credited once per wallet and stays with your wallet.
+          </p>
         </div>
       </div>
 

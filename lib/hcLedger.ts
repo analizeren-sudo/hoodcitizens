@@ -16,7 +16,12 @@ import {
 } from "./chainServer";
 import { HC_CONTRACT } from "./chain";
 import { HC_POINTS_PER_NFT_PER_DAY } from "./hoodmap";
-import { MICRO_PER_DAY_PER_NFT, accrueMicro } from "./points";
+import {
+  MICRO_PER_DAY_PER_NFT,
+  positionBalanceMicro,
+  walletStakingMicro,
+  type LedgerPosition,
+} from "./points";
 
 const CONTRACT = HC_CONTRACT.toLowerCase();
 const RATE = MICRO_PER_DAY_PER_NFT.toString();
@@ -75,12 +80,18 @@ async function fetchPositions(wallet: string): Promise<PositionRow[]> {
   return (data ?? []) as PositionRow[];
 }
 
-/** Live micro-HC for an active position at nowMs (settled + accrual since last settle). */
+/** A DB row reduced to the pure balance-math shape (single source of truth in points.ts). */
+function toLedgerPosition(p: PositionRow): LedgerPosition {
+  return {
+    status: p.status === "active" ? "active" : "closed",
+    settledMicro: BigInt(p.settled_micro || "0"),
+    lastSettledMs: toMs(p.last_settled_at),
+  };
+}
+
+/** Live micro-HC for a position at nowMs (settled + accrual since last settle). */
 function positionEarnedMicro(p: PositionRow, nowMs: number): bigint {
-  const settled = BigInt(p.settled_micro || "0");
-  if (p.status !== "active") return settled;
-  const elapsed = Math.floor((nowMs - toMs(p.last_settled_at)) / 1000);
-  return settled + accrueMicro(elapsed, 1);
+  return positionBalanceMicro(toLedgerPosition(p), nowMs);
 }
 
 /**
@@ -151,8 +162,7 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
   const fresh = changed ? await fetchPositions(wallet) : positions;
   const freshActive = fresh.filter((p) => p.status === "active");
 
-  let balance = 0n;
-  for (const p of fresh) balance += positionEarnedMicro(p, nowMs);
+  const balance = walletStakingMicro(fresh.map(toLedgerPosition), nowMs);
 
   const adjustments = await getAdjustmentsMicro(wallet);
 
