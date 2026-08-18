@@ -9,9 +9,9 @@ export const maxDuration = 300;
 
 /**
  * Global Genesis reconciliation (fresh, authoritative). Locks in / marks
- * ineligible at the recovery boundary and permanently revokes members who lost
- * all their personally-minted Genesis NFTs. One ownerOf multicall over the
- * whole 489-token cohort.
+ * ineligible at the recovery boundary and permanently revokes members who no
+ * longer hold ANY Genesis NFT from the frozen cohort. One ownerOf multicall over
+ * the whole 489-token cohort.
  */
 async function run(req: NextRequest) {
   if (!isCronAuthorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });

@@ -10,15 +10,20 @@
  * Lifecycle (one-way, irreversible):
  *
  *   PRE_ACTIVATION ── (recovery window activated) ──► RECOVERY
- *   RECOVERY (owns a personally-minted Genesis NFT)  ──► locked_active
- *   RECOVERY (does NOT own at window close)          ──► ineligible  (terminal)
- *   locked_active (loses ALL personally-minted)      ──► permanently_revoked (terminal)
+ *   RECOVERY (owns ANY Genesis NFT from the cohort)  ──► locked_active
+ *   RECOVERY (owns NO Genesis NFT at window close)   ──► ineligible  (terminal)
+ *   locked_active (holds NO Genesis NFT anymore)     ──► permanently_revoked (terminal)
  *   permanently_revoked ─► (NOTHING — can never reactivate)
  *   ineligible          ─► (NOTHING — can never become Genesis)
  *
- * "Personally-minted Genesis NFT" = a token in the frozen 489-token cohort whose
- * `original_minter` is THIS wallet. Merely owning a Genesis NFT you did not mint
- * never qualifies.
+ * Eligibility has TWO independent parts:
+ *   1. Historical, PERMANENT, NON-TRANSFERABLE: the wallet must be the
+ *      `original_minter` of >= 1 token in the frozen 489-token cohort. This can
+ *      never be bought, sold, or transferred — a wallet that never minted can
+ *      NEVER become Genesis, no matter what it buys.
+ *   2. Current ownership, DYNAMIC during the window: an eligible original minter
+ *      qualifies by currently holding ANY Genesis NFT from the frozen 489-token
+ *      cohort — NOT necessarily one of the exact tokens it originally minted.
  */
 
 /** Where the Genesis system is in its lifecycle at evaluation time. */
@@ -42,10 +47,13 @@ export type GenesisEvalInput = {
   phase: GenesisPhase;
   /** True iff the wallet is the original_minter of >= 1 frozen Genesis token. */
   isOriginalMinter: boolean;
-  /** True iff the wallet CURRENTLY owns >= 1 Genesis token IT originally minted. */
-  ownsPersonallyMintedGenesis: boolean;
   /**
-   * True iff `ownsPersonallyMintedGenesis` came from a FRESH authoritative
+   * True iff the wallet CURRENTLY owns >= 1 token in the frozen Genesis cohort —
+   * ANY of the 489 tokens, NOT necessarily one it originally minted.
+   */
+  ownsAnyGenesis: boolean;
+  /**
+   * True iff `ownsAnyGenesis` came from a FRESH authoritative
    * on-chain read (not a stale display cache). Required before any permanent,
    * one-way transition (lock-ineligible / revoke) may fire.
    */
@@ -116,7 +124,7 @@ function activeLockedRecord(nowIso: string): GenesisMember {
  *    `freshOwnershipVerified` — a stale cache can never permanently downgrade.
  */
 export function evaluateGenesis(input: GenesisEvalInput): GenesisDecision {
-  const { phase, isOriginalMinter, ownsPersonallyMintedGenesis, freshOwnershipVerified, existing, nowIso } = input;
+  const { phase, isOriginalMinter, ownsAnyGenesis, freshOwnershipVerified, existing, nowIso } = input;
 
   // --- Terminal states: never reconsidered, never reactivated. ---
   if (existing?.revokedAt) {
@@ -138,7 +146,7 @@ export function evaluateGenesis(input: GenesisEvalInput): GenesisDecision {
 
   // --- Recovery window: eligibility is DYNAMIC with current ownership. ---
   if (phase === "recovery") {
-    if (ownsPersonallyMintedGenesis) {
+    if (ownsAnyGenesis) {
       const next: GenesisMember = {
         qualifiedDuringRecovery: true,
         lockedEligible: false,
@@ -150,7 +158,8 @@ export function evaluateGenesis(input: GenesisEvalInput): GenesisDecision {
       const changed = !existing || !existing.currentlyActive || !existing.qualifiedDuringRecovery;
       return { next, badgeActive: true, state: "recovery_eligible", transition: changed ? "recovery_qualify" : "none" };
     }
-    // Original minter, not currently owning: may still buy back before close.
+    // Original minter, not currently holding ANY Genesis token: may still
+    // acquire one (need not be an exact token they minted) before close.
     if (existing && existing.currentlyActive) {
       const next: GenesisMember = { ...existing, currentlyActive: false };
       return { next, badgeActive: false, state: "recovery_pending", transition: "recovery_drop" };
@@ -162,7 +171,7 @@ export function evaluateGenesis(input: GenesisEvalInput): GenesisDecision {
   // Already locked-in and eligible: monitor for revocation only.
   if (existing?.lockedAt && existing.lockedEligible === true) {
     if (existing.currentlyActive) {
-      if (!ownsPersonallyMintedGenesis) {
+      if (!ownsAnyGenesis) {
         // Permanent revocation MUST use a fresh authoritative check.
         if (!freshOwnershipVerified) {
           return { next: existing, badgeActive: true, state: "locked_active", transition: "none" };
@@ -182,7 +191,7 @@ export function evaluateGenesis(input: GenesisEvalInput): GenesisDecision {
   }
 
   // Locked phase, no lock record yet → this is the lock-snapshot moment.
-  if (ownsPersonallyMintedGenesis) {
+  if (ownsAnyGenesis) {
     return { next: activeLockedRecord(nowIso), badgeActive: true, state: "locked_active", transition: "lock_active" };
   }
   // Would mark permanently ineligible → require a fresh check; otherwise defer.

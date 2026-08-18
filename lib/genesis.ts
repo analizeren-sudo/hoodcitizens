@@ -16,7 +16,7 @@
 import "server-only";
 import { getAddress } from "viem";
 import { supabaseAdmin } from "./supabaseAdmin";
-import { getOwnedTokenIdsCached, verifyOwnership, ownersOf } from "./chainServer";
+import { getOwnedTokenIds, getOwnedTokenIdsCached, ownersOf } from "./chainServer";
 import {
   evaluateGenesis,
   genesisPhase,
@@ -60,6 +60,14 @@ export async function mintedGenesisTokenIds(wallet: string): Promise<number[]> {
     .from("hc_genesis_tokens")
     .select("token_id")
     .eq("original_minter", who);
+  return (data ?? []).map((r: { token_id: number }) => Number(r.token_id));
+}
+
+/** Every token ID in the frozen 489-token Genesis cohort. */
+export async function genesisCohortTokenIds(): Promise<number[]> {
+  const { data } = await supabaseAdmin()
+    .from("hc_genesis_tokens")
+    .select("token_id");
   return (data ?? []).map((r: { token_id: number }) => Number(r.token_id));
 }
 
@@ -122,23 +130,25 @@ export async function evaluateWalletGenesis(
   const minted = await mintedGenesisTokenIds(wallet);
   const isOriginalMinter = minted.length > 0;
 
-  let ownsPersonallyMintedGenesis = false;
+  // Qualifying ownership is holding ANY token in the frozen 489-token cohort —
+  // not necessarily one this wallet originally minted. The original-minter gate
+  // above still applies and is never transferable.
+  let ownsAnyGenesis = false;
   const fresh = Boolean(opts.fresh);
   if (isOriginalMinter) {
-    if (fresh) {
-      const owned = await verifyOwnership(wallet, minted);
-      ownsPersonallyMintedGenesis = owned.size > 0;
-    } else {
-      const cached = new Set(await getOwnedTokenIdsCached(wallet));
-      ownsPersonallyMintedGenesis = minted.some((t) => cached.has(t));
-    }
+    const cohort = new Set(await genesisCohortTokenIds());
+    // fresh (cron): uncached authoritative sweep; read path: short-lived cache.
+    const owned = fresh
+      ? await getOwnedTokenIds(wallet)
+      : await getOwnedTokenIdsCached(wallet);
+    ownsAnyGenesis = owned.some((t) => cohort.has(t));
   }
 
   const existing = await getMember(wallet);
   const decision = evaluateGenesis({
     phase,
     isOriginalMinter,
-    ownsPersonallyMintedGenesis,
+    ownsAnyGenesis,
     freshOwnershipVerified: fresh,
     existing,
     nowIso,
@@ -171,8 +181,9 @@ export async function evaluateWalletGenesis(
 /**
  * Global 24h reconcile over the entire frozen cohort using ONE ownerOf
  * multicall. Locks in / marks ineligible at the boundary and revokes members
- * who lost all their personally-minted tokens — all with fresh authoritative
- * ownership. Safe to run repeatedly (idempotent; terminal states are immutable).
+ * who no longer hold ANY token in the frozen cohort — all with fresh
+ * authoritative ownership. Safe to run repeatedly (idempotent; terminal states
+ * are immutable).
  */
 export async function reconcileAllGenesis(): Promise<{ processed: number; active: number }> {
   const cfg = await getGenesisConfig();
@@ -192,24 +203,27 @@ export async function reconcileAllGenesis(): Promise<{ processed: number; active
   const tokenIds = rows.map((r) => Number(r.token_id));
   const owners = await ownersOf(tokenIds); // one multicall over the whole cohort
 
-  // Group each minter's tokens and whether they still own >= 1 of them.
-  const mintedByWallet = new Map<string, number[]>();
-  for (const r of rows) {
-    const m = r.original_minter.toLowerCase();
-    const arr = mintedByWallet.get(m) ?? [];
-    arr.push(Number(r.token_id));
-    mintedByWallet.set(m, arr);
+  // Every wallet that currently holds >= 1 token in the frozen cohort. Holding
+  // ANY cohort token qualifies an eligible original minter — not only the exact
+  // tokens they minted.
+  const currentCohortOwners = new Set<string>();
+  for (const owner of owners.values()) {
+    if (owner) currentCohortOwners.add(owner);
   }
+
+  // Unique original minters (the historical, non-transferable eligibility set).
+  const originalMinters = new Set<string>();
+  for (const r of rows) originalMinters.add(r.original_minter.toLowerCase());
 
   let active = 0;
   let processed = 0;
-  for (const [wallet, ids] of mintedByWallet) {
-    const owns = ids.some((t) => owners.get(t) === wallet);
+  for (const wallet of originalMinters) {
+    const owns = currentCohortOwners.has(wallet);
     const existing = await getMember(wallet);
     const decision = evaluateGenesis({
       phase,
       isOriginalMinter: true,
-      ownsPersonallyMintedGenesis: owns,
+      ownsAnyGenesis: owns,
       freshOwnershipVerified: true,
       existing,
       nowIso,

@@ -8,11 +8,11 @@
  *
  *   pre_activation         → renders nothing (system dormant; window not opened).
  *   recovery + eligible    → "Genesis secured" while the 24h timer runs.
- *   recovery + pending     → "Reacquire one of the EXACT Citizens you minted".
+ *   recovery + pending     → "Hold ANY Hood Citizen from the Genesis collection".
  *   recovery + non-minter  → "Buying a Citizen does NOT grant Genesis".
  *   locked  + locked_active→ permanent "Genesis Citizen" confirmation.
  *   locked  + ineligible   → terminal "window closed, did not qualify".
- *   locked  + revoked      → terminal "permanently revoked (sold all)".
+ *   locked  + revoked      → terminal "permanently revoked (holds none)".
  *
  * TIMER TRUST MODEL: the deadline (`windowEndsAt`) is server-derived and the
  * countdown is anchored to the SERVER clock captured at fetch time
@@ -91,18 +91,18 @@ function resolve(status: GenesisStatus): PanelContent | null {
         icon: Sparkles,
         title: "Genesis Recovery — Secured",
         body:
-          "You qualify as a Genesis Citizen. Keep holding at least one of the Citizens you originally minted until the window closes to lock it in permanently.",
+          "You qualify as a Genesis Citizen. Keep holding at least one Hood Citizen from the Genesis collection until the window closes to lock it in permanently — it doesn't have to be one you originally minted.",
         showTimer: true,
       };
     }
     if (isOriginalMinter) {
-      // recovery_pending — original minter not currently holding a minted token.
+      // recovery_pending — original minter not currently holding any Genesis token.
       return {
         tone: "amber",
         icon: AlertTriangle,
         title: "Genesis Recovery — Action Needed",
         body:
-          "You are an original Genesis minter but don't currently hold any of the Citizens you originally minted. Reacquire at least one of those EXACT Citizens before the timer ends — this is the only way, and the only time, to recover Genesis.",
+          "You are an original Genesis minter but don't currently hold any Hood Citizen. Acquire ANY Hood Citizen from the Genesis collection before the timer ends — it doesn't have to be one you originally minted. This is the only way, and the only time, to recover Genesis.",
         showTimer: true,
       };
     }
@@ -124,7 +124,7 @@ function resolve(status: GenesisStatus): PanelContent | null {
       icon: ShieldCheck,
       title: "Genesis Citizen — Secured",
       body:
-        "Your Genesis Citizen status is locked in. Keep holding at least one of the Citizens you originally minted to retain it.",
+        "Your Genesis Citizen status is locked in. Keep holding at least one Hood Citizen from the Genesis collection to retain it — it doesn't have to be one you originally minted.",
       showTimer: false,
     };
   }
@@ -134,7 +134,7 @@ function resolve(status: GenesisStatus): PanelContent | null {
       icon: XCircle,
       title: "Genesis Status Revoked",
       body:
-        "This wallet was a Genesis Citizen but sold every Citizen it originally minted. Genesis status is permanently revoked and cannot be recovered — even by buying back.",
+        "This wallet was a Genesis Citizen but no longer holds any Hood Citizen from the Genesis collection. Genesis status is permanently revoked and cannot be recovered — even by buying back.",
       showTimer: false,
     };
   }
