@@ -97,15 +97,12 @@ function discordSyncNotice(res: DiscordSyncResult): { kind: "ok" | "err"; msg: s
     case "error":
       return { kind: "err", msg: "Could not sync roles right now. Please try again shortly." };
     case "synced": {
-      const changes = [
-        ...res.added.map((r) => `+${r}`),
-        ...res.removed.map((r) => `-${r}`),
-      ];
+      const changed = res.added.length > 0 || res.removed.length > 0;
       return {
         kind: "ok",
-        msg: changes.length
-          ? `Membership confirmed. Roles synced: ${changes.join(", ")}.`
-          : "Membership confirmed. Roles already up to date.",
+        msg: changed
+          ? "Discord roles synced successfully."
+          : "Membership confirmed. Roles are up to date.",
       };
     }
   }
@@ -122,6 +119,9 @@ export default function Profile({ wallet }: { wallet?: string }) {
   const [savingEmail, setSavingEmail] = useState(false);
   const [xBusy, setXBusy] = useState(false);
   const [discordBusy, setDiscordBusy] = useState(false);
+  // Sync-Roles feedback rendered INSIDE the Discord card (never the top alert),
+  // so users scrolled to that section see the result without scrolling up.
+  const [discordSync, setDiscordSync] = useState<{ kind: "ok" | "err" | "pending"; msg: string } | null>(null);
   const [cosmeticBusy, setCosmeticBusy] = useState(false);
 
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -233,23 +233,25 @@ export default function Profile({ wallet }: { wallet?: string }) {
   }, [load]);
 
   const onSyncDiscord = useCallback(async () => {
+    if (discordBusy) return; // guard against double-clicks
     setDiscordBusy(true);
-    setNotice(null);
+    setDiscordSync({ kind: "pending", msg: "Syncing roles..." });
     try {
       const res = await syncDiscordRoles();
-      setNotice(discordSyncNotice(res));
+      setDiscordSync(discordSyncNotice(res));
     } catch (e) {
-      setNotice({
+      setDiscordSync({
         kind: "err",
         msg: e instanceof HubError && e.status === 429 ? "Too many requests. Try again shortly." : "Could not sync roles.",
       });
     } finally {
       setDiscordBusy(false);
     }
-  }, []);
+  }, [discordBusy]);
 
   const onDisconnectDiscord = useCallback(async () => {
     setDiscordBusy(true);
+    setDiscordSync(null);
     try {
       await disconnectDiscord();
       await load();
@@ -381,10 +383,11 @@ export default function Profile({ wallet }: { wallet?: string }) {
                 <button
                   onClick={onSyncDiscord}
                   disabled={discordBusy}
+                  aria-busy={discordBusy}
                   className="inline-flex items-center gap-2 rounded-full bg-hood-green px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-black transition-all hover:bg-[#d6ff33] disabled:opacity-50"
                 >
                   {discordBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                  Sync Roles
+                  {discordBusy ? "Syncing..." : "Sync Roles"}
                 </button>
                 <button
                   onClick={onDisconnectDiscord}
@@ -396,6 +399,27 @@ export default function Profile({ wallet }: { wallet?: string }) {
                 </button>
               </div>
             </div>
+            {discordSync && (
+              <p
+                aria-live="polite"
+                className={`flex items-center gap-1.5 text-xs font-semibold ${
+                  discordSync.kind === "ok"
+                    ? "text-hood-green"
+                    : discordSync.kind === "err"
+                      ? "text-red-300"
+                      : "text-muted"
+                }`}
+              >
+                {discordSync.kind === "ok" ? (
+                  <Check className="h-4 w-4 shrink-0" />
+                ) : discordSync.kind === "err" ? (
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                ) : (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                )}
+                {discordSync.msg}
+              </p>
+            )}
             <p className="text-[11px] text-muted/70">
               Sync your <span className="text-white/80">Citizen</span>,{" "}
               <span className="text-white/80">Genesis</span> and earned{" "}
