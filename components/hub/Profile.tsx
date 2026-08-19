@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
-import { Loader2, AlertTriangle, Check, Mail, X as XMark, Link2, Unlink } from "lucide-react";
+import { Loader2, AlertTriangle, Check, Mail, X as XMark, Link2, Unlink, MessageSquare, RefreshCw } from "lucide-react";
 import { shortAddress } from "@/lib/chain";
 import { formatWholeHc } from "@/lib/points";
 import {
@@ -14,8 +14,12 @@ import {
   updateEmail,
   disconnectX,
   connectXHref,
+  connectDiscordHref,
+  disconnectDiscord,
+  syncDiscordRoles,
   HubError,
   type ProfileView,
+  type DiscordSyncResult,
 } from "@/lib/hubClient";
 import GenesisBadge from "./GenesisBadge";
 
@@ -27,6 +31,42 @@ const X_FLAG_MESSAGES: Record<string, { kind: "ok" | "err"; msg: string }> = {
   unauthenticated: { kind: "err", msg: "Please sign in again to connect X." },
 };
 
+const DISCORD_FLAG_MESSAGES: Record<string, { kind: "ok" | "err"; msg: string }> = {
+  connected: { kind: "ok", msg: "Discord connected and roles synced." },
+  not_in_guild: {
+    kind: "err",
+    msg: "Discord connected — but you're not in the Hood Citizens server yet. Join it, then press Sync Roles.",
+  },
+  conflict: { kind: "err", msg: "That Discord account is already linked to another wallet." },
+  denied: { kind: "err", msg: "Discord connection was cancelled." },
+  error: { kind: "err", msg: "Could not connect Discord. Please try again." },
+  unauthenticated: { kind: "err", msg: "Please sign in again to connect Discord." },
+};
+
+/** Turn a live sync result into a user-facing notice. */
+function discordSyncNotice(res: DiscordSyncResult): { kind: "ok" | "err"; msg: string } {
+  switch (res.status) {
+    case "not_in_guild":
+      return { kind: "err", msg: "Join the Hood Citizens Discord server first, then press Sync Roles." };
+    case "not_linked":
+      return { kind: "err", msg: "Connect Discord first." };
+    case "not_configured":
+      return { kind: "err", msg: "Discord roles are not configured yet. Try again later." };
+    case "error":
+      return { kind: "err", msg: "Could not sync roles right now. Please try again shortly." };
+    case "synced": {
+      const changes = [
+        ...res.added.map((r) => `+${r}`),
+        ...res.removed.map((r) => `-${r}`),
+      ];
+      return {
+        kind: "ok",
+        msg: changes.length ? `Roles updated: ${changes.join(", ")}.` : "Roles already up to date.",
+      };
+    }
+  }
+}
+
 export default function Profile({ wallet }: { wallet?: string }) {
   const [data, setData] = useState<ProfileView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +77,7 @@ export default function Profile({ wallet }: { wallet?: string }) {
   const [editingEmail, setEditingEmail] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
   const [xBusy, setXBusy] = useState(false);
+  const [discordBusy, setDiscordBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,13 +97,24 @@ export default function Profile({ wallet }: { wallet?: string }) {
     void load();
   }, [load]);
 
-  // Surface the X OAuth callback result (?x=...) then clean the URL.
+  // Surface the X / Discord OAuth callback result (?x=... / ?discord=...) then
+  // clean the URL.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const flag = params.get("x");
-    if (flag && X_FLAG_MESSAGES[flag]) {
-      setNotice(X_FLAG_MESSAGES[flag]);
+    const xFlag = params.get("x");
+    const discordFlag = params.get("discord");
+    let matched = false;
+    if (xFlag && X_FLAG_MESSAGES[xFlag]) {
+      setNotice(X_FLAG_MESSAGES[xFlag]);
       params.delete("x");
+      matched = true;
+    }
+    if (discordFlag && DISCORD_FLAG_MESSAGES[discordFlag]) {
+      setNotice(DISCORD_FLAG_MESSAGES[discordFlag]);
+      params.delete("discord");
+      matched = true;
+    }
+    if (matched) {
       const qs = params.toString();
       window.history.replaceState({}, "", window.location.pathname + (qs ? `?${qs}` : ""));
       void load();
@@ -92,6 +144,33 @@ export default function Profile({ wallet }: { wallet?: string }) {
       setNotice({ kind: "ok", msg: "X account disconnected." });
     } finally {
       setXBusy(false);
+    }
+  }, [load]);
+
+  const onSyncDiscord = useCallback(async () => {
+    setDiscordBusy(true);
+    setNotice(null);
+    try {
+      const res = await syncDiscordRoles();
+      setNotice(discordSyncNotice(res));
+    } catch (e) {
+      setNotice({
+        kind: "err",
+        msg: e instanceof HubError && e.status === 429 ? "Too many requests. Try again shortly." : "Could not sync roles.",
+      });
+    } finally {
+      setDiscordBusy(false);
+    }
+  }, []);
+
+  const onDisconnectDiscord = useCallback(async () => {
+    setDiscordBusy(true);
+    try {
+      await disconnectDiscord();
+      await load();
+      setNotice({ kind: "ok", msg: "Discord account disconnected." });
+    } finally {
+      setDiscordBusy(false);
     }
   }, [load]);
 
@@ -182,6 +261,63 @@ export default function Profile({ wallet }: { wallet?: string }) {
               className="inline-flex items-center gap-2 rounded-full bg-hood-green px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.14em] text-black transition-all hover:bg-[#d6ff33]"
             >
               <Link2 className="h-3.5 w-3.5" /> Connect X
+            </a>
+          </div>
+        )}
+      </Section>
+
+      {/* Discord connection */}
+      <Section title="Discord">
+        {p?.profile.discordUserId ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/12 text-[#5865F2]">
+                  <MessageSquare className="h-4 w-4" />
+                </span>
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    {p.profile.discordUsername ? `@${p.profile.discordUsername}` : "Connected"}
+                  </div>
+                  <div className="text-[11px] uppercase tracking-widest text-hood-green">Connected</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={onSyncDiscord}
+                  disabled={discordBusy}
+                  className="inline-flex items-center gap-2 rounded-full bg-hood-green px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-black transition-all hover:bg-[#d6ff33] disabled:opacity-50"
+                >
+                  {discordBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Sync Roles
+                </button>
+                <button
+                  onClick={onDisconnectDiscord}
+                  disabled={discordBusy}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition-colors hover:border-red-500/50 hover:text-red-300 disabled:opacity-50"
+                >
+                  <Unlink className="h-3.5 w-3.5" />
+                  Disconnect
+                </button>
+              </div>
+            </div>
+            <p className="text-[11px] text-muted/70">
+              Roles mirror your wallet: hold a Hood Citizen for <span className="text-white/80">Citizen</span>, keep
+              Genesis eligibility for <span className="text-white/80">Genesis Citizen</span>. Not in the server yet?
+              Join the Hood Citizens Discord, then press Sync Roles.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted">
+              Connect Discord to get your <span className="text-white/80">Citizen</span> /{" "}
+              <span className="text-white/80">Genesis Citizen</span> roles. Join the Hood Citizens server first.
+            </p>
+            <a
+              href={connectDiscordHref()}
+              className="inline-flex items-center gap-2 rounded-full bg-[#5865F2] px-5 py-2.5 text-xs font-semibold uppercase tracking-[0.14em] text-white transition-all hover:bg-[#6d78f5]"
+            >
+              <Link2 className="h-3.5 w-3.5" /> Connect Discord
             </a>
           </div>
         )}

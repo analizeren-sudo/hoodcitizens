@@ -13,6 +13,9 @@ export type ProfileRow = {
   x_username: string | null;
   x_avatar_url: string | null;
   x_linked_at: string | null;
+  discord_user_id: string | null;
+  discord_username: string | null;
+  discord_linked_at: string | null;
   email: string | null;
   email_verified: boolean;
 };
@@ -21,7 +24,9 @@ export async function getProfile(walletInput: string): Promise<ProfileRow | null
   const wallet = getAddress(walletInput).toLowerCase();
   const { data } = await supabaseAdmin()
     .from("hc_profiles")
-    .select("wallet, x_user_id, x_username, x_avatar_url, x_linked_at, email, email_verified")
+    .select(
+      "wallet, x_user_id, x_username, x_avatar_url, x_linked_at, discord_user_id, discord_username, discord_linked_at, email, email_verified"
+    )
     .eq("wallet", wallet)
     .maybeSingle();
   return (data as ProfileRow | null) ?? null;
@@ -81,6 +86,52 @@ export async function linkX(
 export async function unlinkX(walletInput: string): Promise<void> {
   const wallet = getAddress(walletInput).toLowerCase();
   await supabaseAdmin().rpc("hc_unlink_x", { p_wallet: wallet, p_now: new Date().toISOString() });
+}
+
+export type LinkDiscordResult = { ok: true } | { ok: false; code: string };
+
+/**
+ * Link a Discord identity to a wallet. One Discord account may belong to at most
+ * one wallet — a discord_user_id already owned by a DIFFERENT wallet is rejected
+ * (never silently moved). Mirrors linkX().
+ */
+export async function linkDiscord(
+  walletInput: string,
+  discord: { id: string; username: string | null }
+): Promise<LinkDiscordResult> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  const { data, error } = await supabaseAdmin().rpc("hc_link_discord", {
+    p_wallet: wallet,
+    p_discord_user_id: discord.id,
+    p_discord_username: discord.username,
+    p_now: new Date().toISOString(),
+  });
+  if (error) return { ok: false, code: "link_failed" };
+  const res = data as { success: boolean; code?: string };
+  if (!res?.success) return { ok: false, code: res?.code ?? "link_failed" };
+  return { ok: true };
+}
+
+export async function unlinkDiscord(walletInput: string): Promise<void> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  await supabaseAdmin().rpc("hc_unlink_discord", { p_wallet: wallet, p_now: new Date().toISOString() });
+}
+
+/** A wallet ↔ Discord linkage, for role reconciliation. */
+export type DiscordLink = { wallet: string; discordUserId: string; discordUsername: string | null };
+
+/**
+ * Every wallet that currently has a linked Discord account. Used by the role
+ * reconcile cron. Service-role read (bypasses RLS).
+ */
+export async function listDiscordLinks(): Promise<DiscordLink[]> {
+  const { data } = await supabaseAdmin()
+    .from("hc_profiles")
+    .select("wallet, discord_user_id, discord_username")
+    .not("discord_user_id", "is", null);
+  return ((data ?? []) as { wallet: string; discord_user_id: string; discord_username: string | null }[]).map(
+    (r) => ({ wallet: r.wallet, discordUserId: r.discord_user_id, discordUsername: r.discord_username })
+  );
 }
 
 /** Admin monitoring aggregates. */

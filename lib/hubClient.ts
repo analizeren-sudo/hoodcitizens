@@ -128,9 +128,27 @@ export type ProfileView = {
     xUserId: string | null;
     xUsername: string | null;
     xAvatarUrl: string | null;
+    discordUserId: string | null;
+    discordUsername: string | null;
+    discordLinkedAt: string | null;
     email: string | null;
     emailVerified: boolean;
   };
+};
+
+export type DiscordSyncStatus =
+  | "synced"
+  | "not_linked"
+  | "not_in_guild"
+  | "not_configured"
+  | "error";
+
+export type DiscordSyncResult = {
+  status: DiscordSyncStatus;
+  citizen?: boolean;
+  genesis?: boolean;
+  added: string[];
+  removed: string[];
 };
 
 export async function fetchProfile(): Promise<ProfileView> {
@@ -162,6 +180,20 @@ export async function disconnectX(): Promise<void> {
 /** Full-page redirect into the X OAuth consent flow. */
 export function connectXHref(): string {
   return "/api/auth/x/start";
+}
+
+/** Full-page redirect into the Discord OAuth consent flow. */
+export function connectDiscordHref(): string {
+  return "/api/auth/discord/start";
+}
+
+export async function disconnectDiscord(): Promise<void> {
+  await fetch("/api/auth/discord/disconnect", { method: "POST" });
+}
+
+/** Re-sync the wallet's Discord roles now. Returns what changed / actionable state. */
+export async function syncDiscordRoles(): Promise<DiscordSyncResult> {
+  return postJson<DiscordSyncResult>("/api/hub/discord/sync", {});
 }
 
 export type MissionView = {
