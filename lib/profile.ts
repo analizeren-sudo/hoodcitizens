@@ -18,6 +18,8 @@ export type ProfileRow = {
   discord_linked_at: string | null;
   email: string | null;
   email_verified: boolean;
+  active_title: string | null;
+  active_frame: string | null;
 };
 
 export async function getProfile(walletInput: string): Promise<ProfileRow | null> {
@@ -25,11 +27,54 @@ export async function getProfile(walletInput: string): Promise<ProfileRow | null
   const { data } = await supabaseAdmin()
     .from("hc_profiles")
     .select(
-      "wallet, x_user_id, x_username, x_avatar_url, x_linked_at, discord_user_id, discord_username, discord_linked_at, email, email_verified"
+      "wallet, x_user_id, x_username, x_avatar_url, x_linked_at, discord_user_id, discord_username, discord_linked_at, email, email_verified, active_title, active_frame"
     )
     .eq("wallet", wallet)
     .maybeSingle();
   return (data as ProfileRow | null) ?? null;
+}
+
+/** A wallet's unlocked cosmetics, grouped by kind (predefined ids only). */
+export async function getUnlocks(
+  walletInput: string
+): Promise<{ titles: string[]; frames: string[]; badges: string[] }> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  const { data } = await supabaseAdmin()
+    .from("hc_profile_unlocks")
+    .select("unlock_type, unlock_id")
+    .eq("wallet", wallet);
+  const out = { titles: [] as string[], frames: [] as string[], badges: [] as string[] };
+  for (const r of (data ?? []) as { unlock_type: string; unlock_id: string }[]) {
+    if (r.unlock_type === "title") out.titles.push(r.unlock_id);
+    else if (r.unlock_type === "frame") out.frames.push(r.unlock_id);
+    else if (r.unlock_type === "badge") out.badges.push(r.unlock_id);
+  }
+  return out;
+}
+
+export type SetCosmeticResult = { ok: true } | { ok: false; code: string };
+
+/**
+ * Set (or clear, with id="") the active title/frame. The RPC re-validates that
+ * the wallet actually unlocked the cosmetic — the client can never activate a
+ * cosmetic it does not own.
+ */
+export async function setActiveCosmetic(
+  walletInput: string,
+  type: "title" | "frame",
+  id: string
+): Promise<SetCosmeticResult> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  const { data, error } = await supabaseAdmin().rpc("hc_set_cosmetic", {
+    p_wallet: wallet,
+    p_type: type,
+    p_id: id === "" ? null : id,
+    p_now: new Date().toISOString(),
+  });
+  if (error) return { ok: false, code: "cosmetic_update_failed" };
+  const res = data as { success: boolean; code?: string };
+  if (!res?.success) return { ok: false, code: res?.code ?? "cosmetic_update_failed" };
+  return { ok: true };
 }
 
 export async function ensureProfile(walletInput: string): Promise<void> {

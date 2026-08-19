@@ -1,13 +1,14 @@
 "use client";
 
 /** Internal Hub tab navigation. Mobile: horizontal scroll; desktop: inline. */
-import { Layers, Target, Trophy, User } from "lucide-react";
+import { Layers, Target, ShoppingBag, Trophy, User } from "lucide-react";
 
-export type HubTab = "citizens" | "missions" | "leaderboard" | "profile";
+export type HubTab = "citizens" | "missions" | "store" | "leaderboard" | "profile";
 
 const TABS: { key: HubTab; label: string; icon: typeof Layers }[] = [
   { key: "citizens", label: "My Citizens", icon: Layers },
   { key: "missions", label: "Missions", icon: Target },
+  { key: "store", label: "Store", icon: ShoppingBag },
   { key: "leaderboard", label: "Leaderboard", icon: Trophy },
   { key: "profile", label: "Profile", icon: User },
 ];

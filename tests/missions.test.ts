@@ -3,16 +3,26 @@ import assert from "node:assert/strict";
 import {
   isMissionEligible,
   missionState,
+  missionProgress,
   INITIAL_MISSIONS,
+  V2_MISSIONS,
+  ALL_MISSIONS,
   MICRO_PER_HC,
   type MissionContext,
 } from "../lib/missionsCriteria.ts";
 import { combineTotalMicro } from "../lib/leaderboardRank.ts";
 
-const ctxNone: MissionContext = { profileExists: true, ownedCount: 0, stakedCount: 0, genesisActive: false };
+const ctxNone: MissionContext = {
+  profileExists: true,
+  ownedCount: 0,
+  stakedCount: 0,
+  genesisActive: false,
+  discordLinked: false,
+  maxActiveStakeDays: 0,
+};
 
 function byKey(key: string) {
-  const m = INITIAL_MISSIONS.find((x) => x.key === key);
+  const m = ALL_MISSIONS.find((x) => x.key === key);
   if (!m) throw new Error("missing mission " + key);
   return m;
 }
@@ -79,7 +89,63 @@ test("leaderboard total includes mission adjustments (exact micro-HC)", () => {
 
 // 18. mission rewards are integer micro-HC and do not touch the per-day rate
 test("mission rewards are whole-HC integers in micro precision", () => {
-  for (const m of INITIAL_MISSIONS) {
+  for (const m of ALL_MISSIONS) {
     assert.equal(BigInt(m.rewardMicro) % MICRO_PER_HC, 0n);
   }
+});
+
+/* --- V2 missions ---------------------------------------------------------- */
+
+test("V2 missions have the exact keys/rewards/categories", () => {
+  assert.deepEqual(
+    V2_MISSIONS.map((m) => [m.key, m.rewardHc, m.category]),
+    [
+      ["discord_connected", 25_000, "starter"],
+      ["collector_ii", 100_000, "collector"],
+      ["collector_iii", 250_000, "collector"],
+      ["stake_7_days", 150_000, "staking"],
+      ["stake_30_days", 500_000, "staking"],
+      ["stake_90_days", 1_500_000, "staking"],
+    ]
+  );
+});
+
+test("no duplicate mission keys across early + V2", () => {
+  const keys = ALL_MISSIONS.map((m) => m.key);
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test("discord_linked criterion needs a linked Discord", () => {
+  const m = byKey("discord_connected");
+  assert.equal(isMissionEligible(m.criteria, ctxNone), false);
+  assert.equal(isMissionEligible(m.criteria, { ...ctxNone, discordLinked: true }), true);
+});
+
+test("stake_duration_days uses continuous active-stake age (no unstake/restake gaming)", () => {
+  const m30 = byKey("stake_30_days");
+  assert.equal(isMissionEligible(m30.criteria, { ...ctxNone, maxActiveStakeDays: 29 }), false);
+  assert.equal(isMissionEligible(m30.criteria, { ...ctxNone, maxActiveStakeDays: 30 }), true);
+  // 90-day is still locked at 30 days.
+  assert.equal(isMissionEligible(byKey("stake_90_days").criteria, { ...ctxNone, maxActiveStakeDays: 30 }), false);
+});
+
+test("missionProgress reports current/target and clamps to target", () => {
+  assert.deepEqual(missionProgress(byKey("collector_ii").criteria, { ...ctxNone, ownedCount: 3 }), {
+    current: 3,
+    target: 5,
+    unit: "Citizens",
+  });
+  // clamps (owns 12, target 10)
+  assert.deepEqual(missionProgress(byKey("collector_iii").criteria, { ...ctxNone, ownedCount: 12 }), {
+    current: 10,
+    target: 10,
+    unit: "Citizens",
+  });
+  assert.deepEqual(missionProgress(byKey("stake_7_days").criteria, { ...ctxNone, maxActiveStakeDays: 3 }), {
+    current: 3,
+    target: 7,
+    unit: "Days",
+  });
+  // binary criteria have no progress bar
+  assert.equal(missionProgress(byKey("discord_connected").criteria, ctxNone), null);
 });

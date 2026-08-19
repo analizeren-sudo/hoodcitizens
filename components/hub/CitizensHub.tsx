@@ -10,9 +10,14 @@ import {
   useDisconnect,
   useSwitchChain,
   useSignMessage,
+  type Connector,
 } from "wagmi";
-import { Wallet, LogOut, Loader2, ShieldCheck, AlertTriangle, Check, Download } from "lucide-react";
-import { isMetaMaskConnector } from "@/lib/wagmi";
+import { Wallet, LogOut, Loader2, ShieldCheck, AlertTriangle, Check } from "lucide-react";
+import {
+  buildWalletOptions,
+  INSTALL_SUGGESTIONS,
+  type WalletOption,
+} from "@/lib/wagmi";
 import {
   ROBINHOOD_CHAIN_ID,
   ROBINHOOD_ADD_CHAIN_PARAMS,
@@ -39,12 +44,13 @@ import {
 } from "@/lib/hubClient";
 import HubNav, { type HubTab } from "./HubNav";
 import Missions from "./Missions";
+import Store from "./Store";
 import Leaderboard from "./Leaderboard";
 import Profile from "./Profile";
 import GenesisPanel from "./GenesisPanel";
 import GenesisBadge from "./GenesisBadge";
 
-const HUB_TABS: HubTab[] = ["citizens", "missions", "leaderboard", "profile"];
+const HUB_TABS: HubTab[] = ["citizens", "missions", "store", "leaderboard", "profile"];
 
 const RECONCILE_MS = 60_000;
 const BACKEND_UNCONFIGURED_MSG = "Citizens Hub backend is not configured yet.";
@@ -89,19 +95,32 @@ function useLiveMicro(baseMicro: bigint, activeCount: number, anchorMs: number) 
 /* -------------------------------------------------------------------------- */
 export default function CitizensHub() {
   const { address, isConnected, chainId, connector } = useAccount();
-  const { connect, isPending: connecting } = useConnect();
+  const { connect } = useConnect();
   const allConnectors = useConnectors();
   const { disconnect } = useDisconnect();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const { signMessageAsync } = useSignMessage();
 
-  // MetaMask-only: pick the EIP-6963 connector whose rdns is io.metamask.
-  const metaMaskConnector = useMemo(
-    () => allConnectors.find((c) => isMetaMaskConnector(c)),
-    [allConnectors]
+  // Every installed EIP-6963 wallet becomes its own connector. `useConnectors`
+  // is typed from the STATIC config (which declares no connectors), so its
+  // element type is `never`; the real, runtime-discovered connectors arrive at
+  // runtime. Widen to Connector[] to work with them.
+  const connectors = allConnectors as readonly Connector[];
+  // Build a clean, de-duplicated, ordered list for the picker, and keep a
+  // lookup from wallet id (rdns) back to the real connector to pass to connect().
+  const walletOptions = useMemo(
+    () => buildWalletOptions(connectors),
+    [connectors]
   );
-  const metaMaskAvailable = !!metaMaskConnector;
+  const connectorById = useMemo(() => {
+    const m = new Map<string, Connector>();
+    for (const c of connectors) m.set(c.id, c);
+    return m;
+  }, [connectors]);
 
+  // Which wallet (by id) we're currently awaiting a connect() for — drives the
+  // per-button spinner in the picker.
+  const [pendingWalletId, setPendingWalletId] = useState<string | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [needsSignin, setNeedsSignin] = useState(false);
   const [signing, setSigning] = useState(false);
@@ -168,14 +187,6 @@ export default function CitizensHub() {
     }
   }, [address, applyState]);
 
-  // MetaMask-only guard: if a cached non-MetaMask wallet (e.g. Trust) auto
-  // reconnects, drop it immediately so it never becomes the active account.
-  useEffect(() => {
-    if (isConnected && connector && !isMetaMaskConnector(connector)) {
-      disconnect();
-    }
-  }, [isConnected, connector, disconnect]);
-
   // React to connection / account / chain changes.
   useEffect(() => {
     setError(null);
@@ -212,28 +223,45 @@ export default function CitizensHub() {
 
   /* ---- actions ---- */
 
-  const onConnect = useCallback(() => {
-    setError(null);
-    if (!metaMaskConnector) {
-      setError("MetaMask not detected.");
-      return;
-    }
-    // metaMaskConnector is a runtime EIP-6963 Connector; the config declares no
-    // static connectors, so cast to the connect() param type wagmi accepts.
-    connect({ connector: metaMaskConnector as Parameters<typeof connect>[0]["connector"] });
-  }, [connect, metaMaskConnector]);
+  const onConnect = useCallback(
+    (walletId: string) => {
+      setError(null);
+      const chosen = connectorById.get(walletId);
+      if (!chosen) {
+        setError("That wallet is no longer available. Please try again.");
+        return;
+      }
+      setPendingWalletId(walletId);
+      // Connect to the exact EIP-6963 provider the user picked (never the
+      // ambiguous window.ethereum). The config declares no static connectors,
+      // so cast to the connect() param type wagmi accepts.
+      connect(
+        { connector: chosen as Parameters<typeof connect>[0]["connector"] },
+        {
+          onError: (e) => {
+            if (!isUserRejection(e)) setError("Could not connect. Please try again.");
+          },
+          onSettled: () => setPendingWalletId(null),
+        }
+      );
+    },
+    [connect, connectorById]
+  );
 
   const onSwitchChain = useCallback(async () => {
     setError(null);
     try {
       await switchChainAsync({ chainId: ROBINHOOD_CHAIN_ID });
     } catch {
-      // Chain likely not added — try to add it, then switch.
+      // Chain likely not added to this wallet — add it via the ACTIVE
+      // connector's provider (brand-independent; not window.ethereum, which
+      // could be a different extension), then switch.
       try {
-        const eth = (window as unknown as { ethereum?: { request: (a: unknown) => Promise<unknown> } })
-          .ethereum;
-        if (eth) {
-          await eth.request({
+        const provider = (await connector?.getProvider?.()) as
+          | { request: (a: unknown) => Promise<unknown> }
+          | undefined;
+        if (provider?.request) {
+          await provider.request({
             method: "wallet_addEthereumChain",
             params: [ROBINHOOD_ADD_CHAIN_PARAMS],
           });
@@ -245,7 +273,7 @@ export default function CitizensHub() {
         setError("Could not switch to Robinhood Chain. Please switch manually.");
       }
     }
-  }, [switchChainAsync]);
+  }, [switchChainAsync, connector]);
 
   const onSignIn = useCallback(async () => {
     if (!address) return;
@@ -342,7 +370,12 @@ export default function CitizensHub() {
   if (!isConnected)
     return (
       <Shell>
-        <ConnectGate onConnect={onConnect} connecting={connecting} error={error} available={metaMaskAvailable} />
+        <ConnectGate
+          wallets={walletOptions}
+          onConnect={onConnect}
+          pendingWalletId={pendingWalletId}
+          error={error}
+        />
       </Shell>
     );
   if (wrongChain)
@@ -382,6 +415,13 @@ export default function CitizensHub() {
       {tab === "missions" && (
         <Missions
           onClaimed={() => {
+            void loadState();
+          }}
+        />
+      )}
+      {tab === "store" && (
+        <Store
+          onPurchased={() => {
             void loadState();
           }}
         />
@@ -466,16 +506,18 @@ function ErrorLine({ error }: { error: string | null }) {
 }
 
 function ConnectGate({
+  wallets,
   onConnect,
-  connecting,
+  pendingWalletId,
   error,
-  available,
 }: {
-  onConnect: () => void;
-  connecting: boolean;
+  wallets: WalletOption[];
+  onConnect: (walletId: string) => void;
+  pendingWalletId: string | null;
   error: string | null;
-  available: boolean;
 }) {
+  const busy = pendingWalletId !== null;
+  const hasWallets = wallets.length > 0;
   return (
     <GateCard>
       <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-hood-green/40 bg-hood-green/[0.06] text-hood-green">
@@ -483,36 +525,78 @@ function ConnectGate({
       </span>
       <h1 className="mt-6 font-display text-3xl font-bold uppercase tracking-tight sm:text-4xl">Citizens Hub</h1>
       <p className="mt-3 text-sm leading-relaxed text-muted">
-        Connect MetaMask to see the Hood Citizens you hold on Robinhood Chain, stake them, and earn HC Points.
+        Connect your EVM wallet to see the Hood Citizens you hold on Robinhood Chain, stake them, and earn HC Points.
       </p>
 
-      {available ? (
-        <button
-          onClick={onConnect}
-          disabled={connecting}
-          className="btn-glow mt-7 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-hood-green px-8 py-3.5 text-sm font-semibold uppercase tracking-[0.14em] text-black transition-all hover:bg-[#d6ff33] disabled:opacity-50"
-        >
-          {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wallet className="h-4 w-4" />}
-          {connecting ? "Connecting…" : "Connect MetaMask"}
-        </button>
+      {hasWallets ? (
+        <div className="mt-7 space-y-2.5 text-left">
+          {wallets.map((w) => {
+            const pending = pendingWalletId === w.id;
+            return (
+              <button
+                key={w.id}
+                onClick={() => onConnect(w.id)}
+                disabled={busy}
+                className="group flex min-h-[56px] w-full items-center gap-3 rounded-xl border border-white/12 bg-white/[0.03] px-4 py-3 text-left transition-all hover:border-hood-green/50 hover:bg-hood-green/[0.04] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <WalletIcon wallet={w} />
+                <span className="flex-1 text-sm font-semibold text-white">{w.name}</span>
+                {pending ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-hood-green" />
+                ) : (
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-hood-green/80">
+                    Detected
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       ) : (
-        <div className="mt-7">
-          <div className="flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.03] px-4 py-3 text-sm font-semibold text-white">
-            <AlertTriangle className="h-4 w-4 text-amber-300" /> MetaMask not detected
+        <div className="mt-7 text-left">
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.03] px-4 py-3 text-center text-sm font-semibold text-white">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" /> No EVM wallet detected
           </div>
-          <a
-            href="https://metamask.io/download/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-3 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-hood-green hover:opacity-80"
-          >
-            <Download className="h-3.5 w-3.5" /> Install MetaMask
-          </a>
-          <p className="mt-2 text-[11px] text-muted">Then refresh this page.</p>
+          <p className="mt-3 text-center text-xs text-muted">
+            Install one of these EVM wallets, then refresh this page:
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {INSTALL_SUGGESTIONS.map((s) => (
+              <a
+                key={s.label}
+                href={s.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.03] px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:border-hood-green/50 hover:text-hood-green"
+              >
+                {s.label}
+              </a>
+            ))}
+          </div>
         </div>
       )}
       <ErrorLine error={error} />
     </GateCard>
+  );
+}
+
+/** Wallet's own EIP-6963 icon, or a neutral fallback glyph. */
+function WalletIcon({ wallet }: { wallet: WalletOption }) {
+  if (wallet.icon) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={wallet.icon}
+        alt=""
+        aria-hidden="true"
+        className="h-8 w-8 shrink-0 rounded-lg object-contain"
+      />
+    );
+  }
+  return (
+    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-white/[0.03] text-muted">
+      <Wallet className="h-4 w-4" />
+    </span>
   );
 }
 

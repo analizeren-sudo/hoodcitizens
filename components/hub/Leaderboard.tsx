@@ -2,8 +2,10 @@
 
 /**
  * Leaderboard tab. Reads the latest completed 24h snapshot (never scans chain).
- * Shows rank, X identity or shortened wallet, HC points, staked count, Genesis
- * badge, and highlights the connected wallet's own row + "Your rank".
+ * A single permanent ALL-TIME leaderboard ranked by LIFETIME HC EARNED. Store
+ * spending never lowers a wallet's position. Shows rank, X identity or shortened
+ * wallet, lifetime HC, staked count, Genesis badge, and highlights the connected
+ * wallet's own row + "Your rank".
  */
 import { useEffect, useState } from "react";
 import { Loader2, Trophy, AlertTriangle } from "lucide-react";
@@ -49,7 +51,7 @@ export default function Leaderboard({ wallet }: { wallet?: string }) {
         <div>
           <h2 className="font-display text-3xl font-bold uppercase tracking-tight sm:text-4xl">Leaderboard</h2>
           <p className="mt-1 text-sm text-muted">
-            Ranked by total HC Points · updated every 24h
+            Ranked by lifetime HC earned · updated every 24h
             {page?.computedAt ? ` · last updated ${timeAgo(page.computedAt)}` : ""}
           </p>
         </div>
@@ -87,7 +89,7 @@ export default function Leaderboard({ wallet }: { wallet?: string }) {
                 <th className="px-4 py-3 font-medium">Rank</th>
                 <th className="px-4 py-3 font-medium">Citizen</th>
                 <th className="hidden px-4 py-3 text-right font-medium sm:table-cell">Staked</th>
-                <th className="px-4 py-3 text-right font-medium">HC Points</th>
+                <th className="px-4 py-3 text-right font-medium">Lifetime HC</th>
               </tr>
             </thead>
             <tbody>

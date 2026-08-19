@@ -16,7 +16,9 @@ export type MissionCriteria =
   | { kind: "profile_exists" }
   | { kind: "own_count"; min: number }
   | { kind: "stake_count"; min: number }
-  | { kind: "genesis_active" };
+  | { kind: "genesis_active" }
+  | { kind: "discord_linked" }
+  | { kind: "stake_duration_days"; days: number };
 
 /** Everything the evaluator needs, all supplied by the trusted server layer. */
 export type MissionContext = {
@@ -28,6 +30,14 @@ export type MissionContext = {
   stakedCount: number;
   /** Wallet is a currently-active Genesis Citizen (badge would show). */
   genesisActive: boolean;
+  /** A Discord account is linked to the wallet. */
+  discordLinked: boolean;
+  /**
+   * Age in whole days of the wallet's OLDEST currently-active staking position.
+   * Continuous-stake duration comes straight from staked_at — the staking model
+   * opens a NEW position on re-stake, so unstake→restake resets this (no gaming).
+   */
+  maxActiveStakeDays: number;
 };
 
 /** Server-side eligibility. Never evaluated on, or trusted from, the client. */
@@ -41,12 +51,37 @@ export function isMissionEligible(c: MissionCriteria, ctx: MissionContext): bool
       return ctx.stakedCount >= c.min;
     case "genesis_active":
       return ctx.genesisActive;
+    case "discord_linked":
+      return ctx.discordLinked;
+    case "stake_duration_days":
+      return ctx.maxActiveStakeDays >= c.days;
     default: {
       // Exhaustiveness guard: an unknown criteria kind is never eligible.
       const _never: never = c;
       void _never;
       return false;
     }
+  }
+}
+
+/**
+ * Progress toward a mission as `{ current, target }` (or null when a criterion
+ * is binary, e.g. profile/discord/genesis). Presentation only — eligibility is
+ * always the authoritative gate. Clamped so current never exceeds target.
+ */
+export function missionProgress(
+  c: MissionCriteria,
+  ctx: MissionContext
+): { current: number; target: number; unit: string } | null {
+  switch (c.kind) {
+    case "own_count":
+      return { current: Math.min(ctx.ownedCount, c.min), target: c.min, unit: "Citizens" };
+    case "stake_count":
+      return { current: Math.min(ctx.stakedCount, c.min), target: c.min, unit: "Staked" };
+    case "stake_duration_days":
+      return { current: Math.min(ctx.maxActiveStakeDays, c.days), target: c.days, unit: "Days" };
+    default:
+      return null;
   }
 }
 
@@ -58,6 +93,9 @@ export function missionState(eligible: boolean, claimed: boolean): MissionState 
   return eligible ? "ready" : "locked";
 }
 
+/** Mission grouping shown in the UI. `early` = the original V1 missions. */
+export type MissionCategory = "early" | "starter" | "collector" | "staking" | "social" | "longterm";
+
 export type MissionDef = {
   key: string;
   title: string;
@@ -66,6 +104,7 @@ export type MissionDef = {
   rewardHc: number;
   /** rewardHc × 1,000,000 as a base-10 string (matches numeric(78,0) columns). */
   rewardMicro: string;
+  category: MissionCategory;
   sortOrder: number;
 };
 
@@ -75,6 +114,7 @@ function def(
   description: string,
   criteria: MissionCriteria,
   rewardHc: number,
+  category: MissionCategory,
   sortOrder: number
 ): MissionDef {
   return {
@@ -84,20 +124,39 @@ function def(
     criteria,
     rewardHc,
     rewardMicro: (BigInt(rewardHc) * MICRO_PER_HC).toString(),
+    category,
     sortOrder,
   };
 }
 
 /**
- * Canonical V1 missions. Reward sizes intentionally reference the staking
- * baseline (100,000 HC / Citizen / day) and are ONE-TIME. Keep in sync with the
- * seed in supabase/migrations/*_hc_missions.sql (same keys, criteria, rewards).
+ * Original V1 missions — now grouped as the "early" category. Kept exactly as
+ * shipped (same keys/criteria/rewards) so existing claims stay valid. Keep in
+ * sync with the seed in supabase/migrations/*_hc_missions.sql.
  */
 export const INITIAL_MISSIONS: MissionDef[] = [
-  def("welcome_to_the_hood", "Welcome to the Hood", "Connect your wallet and enter the Hood.", { kind: "profile_exists" }, 25_000, 10),
-  def("holder", "Holder", "Own at least 1 Hood Citizen.", { kind: "own_count", min: 1 }, 50_000, 20),
-  def("collector", "Collector", "Own at least 3 Hood Citizens.", { kind: "own_count", min: 3 }, 150_000, 30),
-  def("staker", "Staker", "Have at least 1 Citizen actively staked.", { kind: "stake_count", min: 1 }, 100_000, 40),
-  def("deep_in_the_hood", "Deep in the Hood", "Have at least 3 Citizens actively staked.", { kind: "stake_count", min: 3 }, 300_000, 50),
-  def("genesis", "Genesis", "Be a currently-active Genesis Citizen.", { kind: "genesis_active" }, 100_000, 60),
+  def("welcome_to_the_hood", "Welcome to the Hood", "Connect your wallet and enter the Hood.", { kind: "profile_exists" }, 25_000, "early", 10),
+  def("holder", "Holder", "Own at least 1 Hood Citizen.", { kind: "own_count", min: 1 }, 50_000, "early", 20),
+  def("collector", "Collector", "Own at least 3 Hood Citizens.", { kind: "own_count", min: 3 }, 150_000, "early", 30),
+  def("staker", "Staker", "Have at least 1 Citizen actively staked.", { kind: "stake_count", min: 1 }, 100_000, "early", 40),
+  def("deep_in_the_hood", "Deep in the Hood", "Have at least 3 Citizens actively staked.", { kind: "stake_count", min: 3 }, 300_000, "early", 50),
+  def("genesis", "Genesis", "Be a currently-active Genesis Citizen.", { kind: "genesis_active" }, 100_000, "early", 60),
 ];
+
+/**
+ * NEW V2 missions — non-overlapping extensions of the early set. Rewards are
+ * ONE-TIME bonuses kept small relative to the 100,000 HC/Citizen/day staking
+ * baseline so missions never destabilise the economy. Keep in sync with the seed
+ * in supabase/migrations/20260819_hc_hub_v2.sql (same keys/criteria/rewards).
+ */
+export const V2_MISSIONS: MissionDef[] = [
+  def("discord_connected", "Discord Connected", "Link your Discord account in Profile.", { kind: "discord_linked" }, 25_000, "starter", 110),
+  def("collector_ii", "Collector II", "Own at least 5 Hood Citizens.", { kind: "own_count", min: 5 }, 100_000, "collector", 210),
+  def("collector_iii", "Collector III", "Own at least 10 Hood Citizens.", { kind: "own_count", min: 10 }, 250_000, "collector", 220),
+  def("stake_7_days", "Stake 7 Days", "Keep at least one Citizen continuously staked for 7 days.", { kind: "stake_duration_days", days: 7 }, 150_000, "staking", 310),
+  def("stake_30_days", "Stake 30 Days", "Keep at least one Citizen continuously staked for 30 days.", { kind: "stake_duration_days", days: 30 }, 500_000, "staking", 320),
+  def("stake_90_days", "Stake 90 Days", "Keep at least one Citizen continuously staked for 90 days.", { kind: "stake_duration_days", days: 90 }, 1_500_000, "staking", 330),
+];
+
+/** All canonical missions (early + V2). */
+export const ALL_MISSIONS: MissionDef[] = [...INITIAL_MISSIONS, ...V2_MISSIONS];

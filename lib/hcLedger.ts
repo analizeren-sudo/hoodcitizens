@@ -45,25 +45,39 @@ export type WalletState = {
   wallet: string;
   serverTimeMs: number;
   balanceMicro: string; // staking-only (unchanged meaning)
-  adjustmentsMicro: string; // one-time mission rewards etc.
-  totalMicro: string; // balanceMicro + adjustmentsMicro (the headline total)
+  adjustmentsMicro: string; // net of ALL adjustments (rewards − store spends)
+  totalMicro: string; // SPENDABLE = balanceMicro + adjustmentsMicro (headline total)
+  spendableMicro: string; // explicit alias of totalMicro (what the wallet can spend)
+  earnedMicro: string; // LIFETIME EARNED = staking + earning adjustments (leaderboard basis)
   activeCount: number;
   ratePerDay: number; // HC / day across active positions
   ownedTokenIds: number[];
   positions: ActivePosition[];
 };
 
-/** Sum of a wallet's point adjustments (mission rewards) in micro-HC. */
-export async function getAdjustmentsMicro(walletInput: string): Promise<bigint> {
+/** An adjustment counts toward EARNED (never lowered by Store spends). */
+function isEarning(txType: string | null, amountMicro: bigint): boolean {
+  return txType !== "STORE_PURCHASE" && amountMicro > 0n;
+}
+
+/** Both adjustment sums for a wallet: net (all, signed) and earning-only. */
+export async function getAdjustmentsBreakdown(
+  walletInput: string
+): Promise<{ allMicro: bigint; earnedMicro: bigint }> {
   const wallet = getAddress(walletInput).toLowerCase();
   const { data, error } = await supabaseAdmin()
     .from("hc_points_adjustments")
-    .select("amount_micro")
+    .select("amount_micro, tx_type")
     .eq("wallet", wallet);
-  if (error) return 0n;
-  let sum = 0n;
-  for (const r of (data ?? []) as { amount_micro: string }[]) sum += BigInt(r.amount_micro || "0");
-  return sum;
+  if (error) return { allMicro: 0n, earnedMicro: 0n };
+  let all = 0n;
+  let earned = 0n;
+  for (const r of (data ?? []) as { amount_micro: string; tx_type: string | null }[]) {
+    const amt = BigInt(r.amount_micro || "0");
+    all += amt;
+    if (isEarning(r.tx_type, amt)) earned += amt;
+  }
+  return { allMicro: all, earnedMicro: earned };
 }
 
 function toMs(iso: string): number {
@@ -164,7 +178,9 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
 
   const balance = walletStakingMicro(fresh.map(toLedgerPosition), nowMs);
 
-  const adjustments = await getAdjustmentsMicro(wallet);
+  const { allMicro, earnedMicro } = await getAdjustmentsBreakdown(wallet);
+  const spendable = balance + allMicro;
+  const earned = balance + earnedMicro; // staking is always earned
 
   const outPositions: ActivePosition[] = freshActive.map((p) => ({
     tokenId: p.token_id,
@@ -176,13 +192,86 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
     wallet,
     serverTimeMs: nowMs,
     balanceMicro: balance.toString(),
-    adjustmentsMicro: adjustments.toString(),
-    totalMicro: (balance + adjustments).toString(),
+    adjustmentsMicro: allMicro.toString(),
+    totalMicro: spendable.toString(),
+    spendableMicro: spendable.toString(),
+    earnedMicro: earned.toString(),
     activeCount: freshActive.length,
     ratePerDay: freshActive.length * HC_POINTS_PER_NFT_PER_DAY,
     ownedTokenIds: owned,
     positions: outPositions,
   };
+}
+
+/**
+ * Stake-duration summary for missions/achievements. READ-ONLY: reads the
+ * wallet's positions (active + closed) and derives continuous-stake ages from
+ * staked_at. `maxActiveDays` powers the "Stake N days" missions; `maxAnyDays`
+ * (active or historical) powers the permanent staker achievements.
+ */
+export async function getStakeDurations(walletInput: string): Promise<{
+  everStaked: boolean;
+  maxActiveDays: number;
+  maxAnyDays: number;
+}> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  const { data, error } = await supabaseAdmin()
+    .from("hc_staking_positions")
+    .select("status, staked_at, last_settled_at")
+    .eq("wallet", wallet)
+    .eq("contract", CONTRACT);
+  if (error) return { everStaked: false, maxActiveDays: 0, maxAnyDays: 0 };
+  const rows = (data ?? []) as { status: "active" | "closed"; staked_at: string; last_settled_at: string }[];
+  const nowMs = Date.now();
+  const DAY = 86_400_000;
+  let maxActive = 0;
+  let maxAny = 0;
+  for (const r of rows) {
+    const start = toMs(r.staked_at);
+    // active accrues to now; closed stopped at its last settle.
+    const end = r.status === "active" ? nowMs : toMs(r.last_settled_at);
+    const days = Math.max(0, Math.floor((end - start) / DAY));
+    if (days > maxAny) maxAny = days;
+    if (r.status === "active" && days > maxActive) maxActive = days;
+  }
+  return { everStaked: rows.length > 0, maxActiveDays: maxActive, maxAnyDays: maxAny };
+}
+
+export type PointHistoryItem = {
+  amountMicro: string;
+  txType: string;
+  reference: string | null;
+  createdAtMs: number;
+};
+
+/** Paginated point-ledger history for the connected wallet (newest first). */
+export async function getPointHistory(
+  walletInput: string,
+  limit = 20,
+  offset = 0
+): Promise<{ items: PointHistoryItem[]; hasMore: boolean }> {
+  const wallet = getAddress(walletInput).toLowerCase();
+  const capped = Math.min(Math.max(limit, 1), 50);
+  const { data } = await supabaseAdmin()
+    .from("hc_points_adjustments")
+    .select("amount_micro, tx_type, reference, created_at")
+    .eq("wallet", wallet)
+    .order("created_at", { ascending: false })
+    .range(offset, offset + capped); // fetch one extra to detect hasMore
+  const rows = (data ?? []) as {
+    amount_micro: string;
+    tx_type: string | null;
+    reference: string | null;
+    created_at: string;
+  }[];
+  const hasMore = rows.length > capped;
+  const items = rows.slice(0, capped).map((r) => ({
+    amountMicro: r.amount_micro,
+    txType: r.tx_type ?? "ADMIN_ADJUSTMENT",
+    reference: r.reference ?? null,
+    createdAtMs: toMs(r.created_at),
+  }));
+  return { items, hasMore };
 }
 
 /**

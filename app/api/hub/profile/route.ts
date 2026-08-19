@@ -2,8 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSessionWallet } from "@/lib/hcAuth";
 import { getWalletState } from "@/lib/hcLedger";
 import { evaluateWalletGenesis } from "@/lib/genesis";
-import { getProfile, ensureProfile, setEmail } from "@/lib/profile";
+import { getProfile, ensureProfile, setEmail, getUnlocks } from "@/lib/profile";
 import { getLeaderboard } from "@/lib/leaderboard";
+import { syncAndListAchievements } from "@/lib/achievements";
 import { isAdminConfigured } from "@/lib/supabaseAdmin";
 import { enforceRateLimit } from "@/lib/rateLimit";
 
@@ -20,21 +21,33 @@ export async function GET(req: NextRequest) {
 
   try {
     await ensureProfile(wallet); // an authenticated wallet has a profile identity
-    const [state, genesis, profile, board] = await Promise.all([
+    const [state, genesis, profile, board, achievements, unlocks] = await Promise.all([
       getWalletState(wallet),
       evaluateWalletGenesis(wallet),
       getProfile(wallet),
       getLeaderboard(wallet, 1, 0),
+      syncAndListAchievements(wallet),
+      getUnlocks(wallet),
     ]);
     return NextResponse.json({
       wallet,
       totalMicro: state.totalMicro,
+      spendableMicro: state.spendableMicro,
+      earnedMicro: state.earnedMicro,
       stakingMicro: state.balanceMicro,
       adjustmentsMicro: state.adjustmentsMicro,
       stakedCount: state.activeCount,
       ownedCount: state.ownedTokenIds.length,
       genesis: { badgeActive: genesis.badgeActive, state: genesis.state },
       rank: board.you?.rank ?? null,
+      achievements,
+      cosmetics: {
+        activeTitle: profile?.active_title ?? null,
+        activeFrame: profile?.active_frame ?? null,
+        unlockedTitles: unlocks.titles,
+        unlockedFrames: unlocks.frames,
+        unlockedBadges: unlocks.badges,
+      },
       profile: {
         xUserId: profile?.x_user_id ?? null,
         xUsername: profile?.x_username ?? null,

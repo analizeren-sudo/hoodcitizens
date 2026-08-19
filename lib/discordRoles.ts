@@ -4,32 +4,45 @@
  *
  *   owns >= 1 Hood Citizen  → Citizen        ON   (else OFF)
  *   evaluateWalletGenesis().badgeActive === true → Genesis Citizen ON (else OFF)
+ *   each PERSISTED achievement unlock → its display-only achievement role  ON
  *
- * Both facts come from the EXISTING sources of truth — ownership from
- * getWalletState (lib/hcLedger, the same reconciled ownership used by staking)
- * and Genesis strictly from evaluateWalletGenesis (lib/genesis). This module
- * contains NO ownership logic and NO Genesis rules of its own; it only diffs the
- * desired vs. current Discord role set and applies the minimal changes. Founder /
- * Team / Moderator and every other role are never read for decisions and never
- * touched.
+ * All facts come from the EXISTING sources of truth — ownership from
+ * getWalletState (lib/hcLedger, the same reconciled ownership used by staking),
+ * Genesis strictly from evaluateWalletGenesis (lib/genesis), and achievements
+ * from syncAndListAchievements (lib/achievements — the same server-authoritative
+ * eval+persist the Profile uses). This module contains NO ownership/Genesis/
+ * achievement rules of its own; it only diffs desired vs. current Discord roles
+ * and applies the minimal changes.
+ *
+ * Citizen / Genesis Citizen are dynamic (added AND removed). Achievement roles are
+ * PERMANENT: once earned they are only ever ADDED, never removed, and only when
+ * the roleId is in the server-resolved achievement allow-set (resolved from the
+ * guild BY NAME — never from the browser). Founder / Team / Moderator and every
+ * other role are never read for decisions and never touched.
  */
 import "server-only";
 import { getAddress } from "viem";
 import { getProfile, listDiscordLinks } from "./profile";
 import { getWalletState } from "./hcLedger";
 import { evaluateWalletGenesis } from "./genesis";
+import { syncAndListAchievements } from "./achievements";
 import {
   getGuildMember,
   addRole,
   removeRole,
+  addAchievementRole,
+  listGuildRoles,
   DISCORD_ROLE_IDS,
   isDiscordBotConfigured,
 } from "./discord";
+import { diffManagedRoles } from "./discordMembership";
+import { achievementRoleAdds, achievementRoleIdSet } from "./discordAchievementRoles";
 
 export type DiscordSyncStatus =
   | "synced" // roles now mirror backend state
   | "not_linked" // wallet has no linked Discord account
-  | "not_in_guild" // linked, but the user hasn't joined the Hood Citizens server
+  | "not_in_guild" // linked, and Discord CONFIRMED (404) the user hasn't joined the server
+  | "check_failed" // linked, but Discord membership could NOT be verified (401/403/429/5xx) — transient
   | "not_configured" // bot/roles env not set
   | "error"; // chain/Discord failure — nothing changed, retry later
 
@@ -79,9 +92,20 @@ async function syncMember(wallet: string, discordUserId: string): Promise<Discor
     return { status: "error", added: [], removed: [] };
   }
 
-  // Current Discord roles (also tells us whether they joined the server).
+  // Look the member up by their STORED Discord user id (never by username). This
+  // both tells us their current roles AND whether they're in the server.
   const member = await getGuildMember(discordUserId);
-  if (!member.inGuild) {
+
+  // Membership could NOT be verified (401/403/429/5xx/network). Do NOT tell the
+  // user to join — the linked id may well be a real member; retry shortly.
+  if (member.status === "check_failed") {
+    logSync(wallet, discordUserId, "check_failed");
+    return { status: "check_failed", citizen: wantCitizen, genesis: wantGenesis, added: [], removed: [] };
+  }
+  // Discord CONFIRMED (404) the user is not in the guild — the one case where we
+  // ask them to join. Existing members hit `in_guild` below exactly like new ones.
+  if (member.status === "not_member") {
+    logSync(wallet, discordUserId, "not_in_guild");
     return { status: "not_in_guild", citizen: wantCitizen, genesis: wantGenesis, added: [], removed: [] };
   }
 
@@ -90,31 +114,61 @@ async function syncMember(wallet: string, discordUserId: string): Promise<Discor
   const removed: string[] = [];
   let anyFailure = false;
 
-  // Apply exactly the two managed roles; skip when already correct (no dup calls).
-  const ops: { name: string; roleId: string; want: boolean }[] = [
+  // Apply exactly the two managed roles; skip when already correct (no dup calls,
+  // so repeated Sync Roles is idempotent). Diff is a pure, tested helper.
+  const managed: { name: string; roleId: string; want: boolean }[] = [
     { name: "Citizen", roleId: DISCORD_ROLE_IDS.citizen, want: wantCitizen },
     { name: "Genesis Citizen", roleId: DISCORD_ROLE_IDS.genesis, want: wantGenesis },
   ];
-  for (const op of ops) {
-    const hasRole = has.has(op.roleId);
-    if (op.want && !hasRole) {
-      const r = await addRole(discordUserId, op.roleId);
-      if (r.ok) added.push(op.name);
-      else anyFailure = true;
-    } else if (!op.want && hasRole) {
-      const r = await removeRole(discordUserId, op.roleId);
-      if (r.ok) removed.push(op.name);
-      else anyFailure = true;
-    }
+  const nameOf = new Map(managed.map((m) => [m.roleId, m.name]));
+  const { toAdd, toRemove } = diffManagedRoles(
+    has,
+    managed.map((m) => ({ roleId: m.roleId, want: m.want }))
+  );
+  for (const roleId of toAdd) {
+    const r = await addRole(discordUserId, roleId);
+    if (r.ok) added.push(nameOf.get(roleId)!);
+    else anyFailure = true;
+  }
+  for (const roleId of toRemove) {
+    const r = await removeRole(discordUserId, roleId);
+    if (r.ok) removed.push(nameOf.get(roleId)!);
+    else anyFailure = true;
   }
 
-  return {
-    status: anyFailure ? "error" : "synced",
-    citizen: wantCitizen,
-    genesis: wantGenesis,
-    added,
-    removed,
-  };
+  // Achievement roles — permanent, ADD-only. Evaluate + persist the wallet's
+  // earned achievements server-side (never trusting the caller), map them to the
+  // guild's achievement roles BY NAME, and grant any earned role the member is
+  // missing. Missing setup / unknown keys simply grant nothing (safe, no-op).
+  try {
+    const [earned, guildRoles] = await Promise.all([
+      syncAndListAchievements(wallet),
+      listGuildRoles(),
+    ]);
+    const earnedKeys = earned.filter((a) => a.earned).map((a) => a.key);
+    const allowed = achievementRoleIdSet(guildRoles);
+    const { roleIds, names } = achievementRoleAdds(earnedKeys, guildRoles, has);
+    for (let i = 0; i < roleIds.length; i++) {
+      const r = await addAchievementRole(discordUserId, roleIds[i], allowed);
+      if (r.ok) added.push(names[i]);
+      else anyFailure = true;
+    }
+  } catch {
+    anyFailure = true; // achievement sync failed — safe to retry (idempotent)
+  }
+
+  const status: DiscordSyncStatus = anyFailure ? "error" : "synced";
+  logSync(wallet, discordUserId, status);
+  return { status, citizen: wantCitizen, genesis: wantGenesis, added, removed };
+}
+
+/**
+ * Safe server log for a role sync — wallet is shortened, and no token/secret is
+ * ever logged. Lets a "website says join the server" report be traced end to end.
+ */
+function logSync(wallet: string, discordUserId: string, status: DiscordSyncStatus): void {
+  const short = wallet.length > 10 ? `${wallet.slice(0, 6)}…${wallet.slice(-4)}` : wallet;
+  console.info(`[discord] role-sync wallet=${short} user=${discordUserId} status=${status}`);
 }
 
 export type ReconcileSummary = {

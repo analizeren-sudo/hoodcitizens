@@ -1,19 +1,25 @@
 "use client";
 
 /**
- * Missions tab. Server-evaluated eligibility + claim state; claiming re-checks
- * server-side and credits HC via an auditable adjustment (never staking).
+ * Missions tab (V2). Server-evaluated eligibility + claim state; claiming
+ * re-checks server-side and credits HC via an auditable ledger row (never
+ * staking). Missions are grouped by category with progress + clear statuses.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Lock, Check, AlertTriangle, Target } from "lucide-react";
-import {
-  fetchMissions,
-  claimMission,
-  HubError,
-  type MissionView,
-} from "@/lib/hubClient";
+import { fetchMissions, claimMission, HubError, type MissionView } from "@/lib/hubClient";
 
 const RATE_LIMITED = "Too many requests. Please wait a moment and try again.";
+
+/** Display order + labels for mission categories. */
+const CATEGORY_ORDER: { key: string; label: string }[] = [
+  { key: "starter", label: "Starter" },
+  { key: "collector", label: "Collector" },
+  { key: "staking", label: "Staking" },
+  { key: "social", label: "Community" },
+  { key: "longterm", label: "Long-Term" },
+  { key: "early", label: "Early Missions" },
+];
 
 export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
   const [missions, setMissions] = useState<MissionView[] | null>(null);
@@ -61,6 +67,21 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
     [load, onClaimed]
   );
 
+  // Group missions by category, preserving CATEGORY_ORDER; sort within by sortOrder.
+  const grouped = useMemo(() => {
+    const byCat = new Map<string, MissionView[]>();
+    for (const m of missions ?? []) {
+      const arr = byCat.get(m.category) ?? [];
+      arr.push(m);
+      byCat.set(m.category, arr);
+    }
+    const known = new Set(CATEGORY_ORDER.map((c) => c.key));
+    const order = [...CATEGORY_ORDER, ...[...byCat.keys()].filter((k) => !known.has(k)).map((k) => ({ key: k, label: k }))];
+    return order
+      .filter((c) => (byCat.get(c.key)?.length ?? 0) > 0)
+      .map((c) => ({ ...c, items: [...(byCat.get(c.key) ?? [])].sort((a, b) => a.sortOrder - b.sortOrder) }));
+  }, [missions]);
+
   return (
     <div>
       <div className="flex items-end justify-between gap-4">
@@ -83,9 +104,16 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
           <Loader2 className="h-6 w-6 animate-spin text-hood-green" />
         </div>
       ) : (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {(missions ?? []).map((m) => (
-            <MissionCard key={m.key} mission={m} pending={pending === m.key} onClaim={() => claim(m.key)} />
+        <div className="mt-8 space-y-10">
+          {grouped.map((group) => (
+            <section key={group.key}>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.24em] text-muted">{group.label}</h3>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {group.items.map((m) => (
+                  <MissionCard key={m.key} mission={m} pending={pending === m.key} onClaim={() => claim(m.key)} />
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       )}
@@ -93,22 +121,12 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
   );
 }
 
-function MissionCard({
-  mission,
-  pending,
-  onClaim,
-}: {
-  mission: MissionView;
-  pending: boolean;
-  onClaim: () => void;
-}) {
+function MissionCard({ mission, pending, onClaim }: { mission: MissionView; pending: boolean; onClaim: () => void }) {
   const reward = mission.rewardHc.toLocaleString("en-US");
+  const p = mission.progress;
+  const pct = p && p.target > 0 ? Math.min(100, Math.round((p.current / p.target) * 100)) : 0;
   return (
-    <div
-      className={`card-hood flex flex-col p-5 transition-colors ${
-        mission.state === "ready" ? "border-hood-green/40" : ""
-      }`}
-    >
+    <div className={`card-hood flex flex-col p-5 transition-colors ${mission.state === "ready" ? "border-hood-green/40" : ""}`}>
       <div className="flex items-start justify-between gap-3">
         <span
           className={`flex h-9 w-9 items-center justify-center rounded-full border ${
@@ -119,13 +137,7 @@ function MissionCard({
                 : "border-white/12 text-muted"
           }`}
         >
-          {mission.state === "claimed" ? (
-            <Check className="h-4 w-4" />
-          ) : mission.state === "locked" ? (
-            <Lock className="h-4 w-4" />
-          ) : (
-            <Target className="h-4 w-4" />
-          )}
+          {mission.state === "claimed" ? <Check className="h-4 w-4" /> : mission.state === "locked" ? <Lock className="h-4 w-4" /> : <Target className="h-4 w-4" />}
         </span>
         <span className="rounded-full border border-hood-green/30 bg-hood-green/[0.05] px-2.5 py-1 text-[11px] font-bold uppercase tracking-widest text-hood-green">
           +{reward} HC
@@ -134,6 +146,21 @@ function MissionCard({
 
       <h3 className="mt-4 font-display text-lg font-bold text-white">{mission.title}</h3>
       <p className="mt-1 text-xs leading-relaxed text-muted">{mission.description}</p>
+
+      {/* progress (only while not yet claimed and the mission is measurable) */}
+      {p && mission.state !== "claimed" && (
+        <div className="mt-4">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-widest text-muted">
+            <span>Progress</span>
+            <span className="tabular-nums text-white/80">
+              {p.current} / {p.target} {p.unit}
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+            <div className="h-full rounded-full bg-hood-green transition-all" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 flex-1" />
 

@@ -37,13 +37,16 @@ export async function GET(req: NextRequest) {
     return backToProfile(req, flag);
   }
 
-  // Linked successfully — immediately attempt role sync. If the user hasn't
-  // joined the server yet, tell them to; otherwise report the link succeeded.
+  // Linked successfully — immediately attempt role sync. Only a CONFIRMED
+  // not-in-guild (Discord 404) tells the user to join; a transient check failure
+  // must not, since the link is saved and Sync Roles will retry.
   try {
     const sync = await syncDiscordRolesForWallet(wallet);
-    return backToProfile(req, sync.status === "not_in_guild" ? "not_in_guild" : "connected");
+    if (sync.status === "not_in_guild") return backToProfile(req, "not_in_guild");
+    if (sync.status === "check_failed") return backToProfile(req, "linked");
+    return backToProfile(req, "connected");
   } catch {
     // Link is saved; roles can be synced later from the profile.
-    return backToProfile(req, "connected");
+    return backToProfile(req, "linked");
   }
 }

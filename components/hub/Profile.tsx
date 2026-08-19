@@ -6,9 +6,10 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
-import { Loader2, AlertTriangle, Check, Mail, X as XMark, Link2, Unlink, MessageSquare, RefreshCw } from "lucide-react";
+import { Loader2, AlertTriangle, Check, Mail, X as XMark, Link2, Unlink, MessageSquare, RefreshCw, Award, Lock, History } from "lucide-react";
 import { shortAddress } from "@/lib/chain";
 import { formatWholeHc } from "@/lib/points";
+import { titleLabel, frameDef, TITLES, FRAMES } from "@/lib/cosmetics";
 import {
   fetchProfile,
   updateEmail,
@@ -17,11 +18,38 @@ import {
   connectDiscordHref,
   disconnectDiscord,
   syncDiscordRoles,
+  setCosmetic,
+  fetchHistory,
   HubError,
   type ProfileView,
   type DiscordSyncResult,
+  type AchievementView,
+  type HistoryItem,
 } from "@/lib/hubClient";
 import GenesisBadge from "./GenesisBadge";
+
+/** Clean, user-facing label for a ledger row (never raw DB metadata). */
+function historyLabel(item: HistoryItem): string {
+  const ref = item.reference ?? "";
+  switch (item.txType) {
+    case "MISSION_REWARD":
+      return `Mission — ${prettyRef(ref)}`;
+    case "STORE_PURCHASE":
+      return `Store — ${prettyRef(ref)}`;
+    case "ACHIEVEMENT_REWARD":
+      return `Achievement — ${prettyRef(ref)}`;
+    default:
+      return "Adjustment";
+  }
+}
+
+function prettyRef(ref: string): string {
+  if (!ref) return "";
+  return ref
+    .replace(/^(title_|frame_|badge_)/, "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 const X_FLAG_MESSAGES: Record<string, { kind: "ok" | "err"; msg: string }> = {
   connected: { kind: "ok", msg: "X account connected." },
@@ -33,6 +61,10 @@ const X_FLAG_MESSAGES: Record<string, { kind: "ok" | "err"; msg: string }> = {
 
 const DISCORD_FLAG_MESSAGES: Record<string, { kind: "ok" | "err"; msg: string }> = {
   connected: { kind: "ok", msg: "Discord connected and roles synced." },
+  linked: {
+    kind: "ok",
+    msg: "Discord account linked. Press Sync Roles to confirm membership and get your roles.",
+  },
   not_in_guild: {
     kind: "err",
     msg: "Discord connected — but you're not in the Hood Citizens server yet. Join it, then press Sync Roles.",
@@ -47,7 +79,17 @@ const DISCORD_FLAG_MESSAGES: Record<string, { kind: "ok" | "err"; msg: string }>
 function discordSyncNotice(res: DiscordSyncResult): { kind: "ok" | "err"; msg: string } {
   switch (res.status) {
     case "not_in_guild":
-      return { kind: "err", msg: "Join the Hood Citizens Discord server first, then press Sync Roles." };
+      return {
+        kind: "err",
+        msg: "You're not in the Hood Citizens Discord. Join the server, then press Sync Roles.",
+      };
+    case "check_failed":
+      // Membership could NOT be verified (Discord temporarily unavailable / rate
+      // limited). Crucially, do NOT tell the user to join — they may well be in.
+      return {
+        kind: "err",
+        msg: "Could not verify your Discord membership right now. Please try again in a moment.",
+      };
     case "not_linked":
       return { kind: "err", msg: "Connect Discord first." };
     case "not_configured":
@@ -61,7 +103,9 @@ function discordSyncNotice(res: DiscordSyncResult): { kind: "ok" | "err"; msg: s
       ];
       return {
         kind: "ok",
-        msg: changes.length ? `Roles updated: ${changes.join(", ")}.` : "Roles already up to date.",
+        msg: changes.length
+          ? `Membership confirmed. Roles synced: ${changes.join(", ")}.`
+          : "Membership confirmed. Roles already up to date.",
       };
     }
   }
@@ -78,6 +122,12 @@ export default function Profile({ wallet }: { wallet?: string }) {
   const [savingEmail, setSavingEmail] = useState(false);
   const [xBusy, setXBusy] = useState(false);
   const [discordBusy, setDiscordBusy] = useState(false);
+  const [cosmeticBusy, setCosmeticBusy] = useState(false);
+
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [historyMore, setHistoryMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,9 +143,44 @@ export default function Profile({ wallet }: { wallet?: string }) {
     }
   }, []);
 
+  const loadHistory = useCallback(async (offset: number, append: boolean) => {
+    setHistoryLoading(true);
+    try {
+      const page = await fetchHistory(15, offset);
+      setHistory((prev) => (append ? [...prev, ...page.items] : page.items));
+      setHistoryOffset(offset + page.items.length);
+      setHistoryMore(page.hasMore);
+    } catch {
+      /* history is non-critical; leave what we have */
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadHistory(0, false);
+  }, [load, loadHistory]);
+
+  const onSelectCosmetic = useCallback(
+    async (type: "title" | "frame", id: string) => {
+      setCosmeticBusy(true);
+      setNotice(null);
+      // optimistic update
+      setData((d) =>
+        d ? { ...d, cosmetics: { ...d.cosmetics, [type === "title" ? "activeTitle" : "activeFrame"]: id || null } } : d
+      );
+      try {
+        await setCosmetic(type, id);
+      } catch {
+        setNotice({ kind: "err", msg: "Could not update cosmetic." });
+        await load();
+      } finally {
+        setCosmeticBusy(false);
+      }
+    },
+    [load]
+  );
 
   // Surface the X / Discord OAuth callback result (?x=... / ?discord=...) then
   // clean the URL.
@@ -208,21 +293,31 @@ export default function Profile({ wallet }: { wallet?: string }) {
         </p>
       )}
 
+      {/* identity card — active frame + title */}
+      <IdentityCard data={p} wallet={wallet} />
+
       {/* summary stats */}
-      <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Stat label="HC Points" value={p ? formatWholeHc(BigInt(p.totalMicro)) : "—"} />
+      <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Stat label="Spendable HC" value={p ? formatWholeHc(BigInt(p.spendableMicro)) : "—"} />
+        <Stat label="Lifetime HC Earned" value={p ? formatWholeHc(BigInt(p.earnedMicro)) : "—"} />
         <Stat label="Rank" value={p?.rank ? `#${p.rank}` : "—"} />
         <Stat label="Staked" value={p ? String(p.stakedCount) : "—"} />
-        <Stat label="Owned" value={p ? String(p.ownedCount) : "—"} />
       </div>
 
-      {/* wallet */}
-      <Section title="Wallet">
-        <div className="flex items-center gap-2 font-mono text-sm text-white/90">
-          <span className="h-1.5 w-1.5 rounded-full bg-hood-green" />
-          {wallet ? shortAddress(wallet) : p ? shortAddress(p.wallet) : "—"}
-        </div>
-      </Section>
+      {/* achievements */}
+      <Achievements items={p?.achievements ?? []} />
+
+      {/* cosmetics */}
+      {p && (
+        <Cosmetics
+          activeTitle={p.cosmetics.activeTitle}
+          activeFrame={p.cosmetics.activeFrame}
+          unlockedTitles={p.cosmetics.unlockedTitles}
+          unlockedFrames={p.cosmetics.unlockedFrames}
+          busy={cosmeticBusy}
+          onSelect={onSelectCosmetic}
+        />
+      )}
 
       {/* X connection */}
       <Section title="X (Twitter)">
@@ -302,9 +397,10 @@ export default function Profile({ wallet }: { wallet?: string }) {
               </div>
             </div>
             <p className="text-[11px] text-muted/70">
-              Roles mirror your wallet: hold a Hood Citizen for <span className="text-white/80">Citizen</span>, keep
-              Genesis eligibility for <span className="text-white/80">Genesis Citizen</span>. Not in the server yet?
-              Join the Hood Citizens Discord, then press Sync Roles.
+              Sync your <span className="text-white/80">Citizen</span>,{" "}
+              <span className="text-white/80">Genesis</span> and earned{" "}
+              <span className="text-white/80">Achievement</span> roles with Discord. Not in the server yet? Join the Hood
+              Citizens Discord, then press Sync Roles.
             </p>
           </div>
         ) : (
@@ -370,7 +466,188 @@ export default function Profile({ wallet }: { wallet?: string }) {
           Optional. Used only for future Hood updates — never for sign-in. Not verified.
         </p>
       </Section>
+
+      {/* HC activity / history */}
+      <HcHistory
+        items={history}
+        hasMore={historyMore}
+        loading={historyLoading}
+        onMore={() => loadHistory(historyOffset, true)}
+      />
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Identity card — active frame + title                                      */
+/* -------------------------------------------------------------------------- */
+function IdentityCard({ data, wallet }: { data: ProfileView | null; wallet?: string }) {
+  const frame = frameDef(data?.cosmetics.activeFrame);
+  const title = titleLabel(data?.cosmetics.activeTitle);
+  const addr = wallet ?? data?.wallet ?? "";
+  return (
+    <div className={`card-hood mt-6 flex items-center gap-4 p-5 ${frame ? frame.className : ""}`}>
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-hood-green/50 bg-hood-green/[0.06] font-display text-lg font-bold text-hood-green">
+        {addr ? addr.slice(2, 4).toUpperCase() : "HC"}
+      </span>
+      <div className="min-w-0">
+        {title && (
+          <div className="truncate text-[11px] font-bold uppercase tracking-[0.24em] text-hood-green">{title}</div>
+        )}
+        <div className="flex items-center gap-2 font-mono text-sm text-white/90">
+          <span className="h-1.5 w-1.5 rounded-full bg-hood-green" />
+          {addr ? shortAddress(addr) : "—"}
+        </div>
+      </div>
+      {data?.genesis.badgeActive && <GenesisBadge active size="sm" className="ml-auto" />}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Achievements                                                              */
+/* -------------------------------------------------------------------------- */
+function Achievements({ items }: { items: AchievementView[] }) {
+  const earned = items.filter((a) => a.earned).length;
+  return (
+    <Section title={`Achievements${items.length ? ` · ${earned}/${items.length}` : ""}`}>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted">No achievements yet. Stake, collect and participate to earn badges.</p>
+      ) : (
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+          {items.map((a) => (
+            <div
+              key={a.key}
+              title={`${a.title} — ${a.description}`}
+              className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition-colors ${
+                a.earned ? "border-hood-green/40 bg-hood-green/[0.05]" : "border-white/[0.06] bg-white/[0.01] opacity-50"
+              }`}
+            >
+              <span className={`flex h-8 w-8 items-center justify-center rounded-full border ${a.earned ? "border-hood-green/50 text-hood-green" : "border-white/12 text-muted"}`}>
+                {a.earned ? <Award className="h-4 w-4" /> : <Lock className="h-3.5 w-3.5" />}
+              </span>
+              <span className="text-[10px] font-semibold uppercase tracking-wide leading-tight text-white/80">{a.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Cosmetics picker — active title + frame (from unlocked only)              */
+/* -------------------------------------------------------------------------- */
+function Cosmetics({
+  activeTitle,
+  activeFrame,
+  unlockedTitles,
+  unlockedFrames,
+  busy,
+  onSelect,
+}: {
+  activeTitle: string | null;
+  activeFrame: string | null;
+  unlockedTitles: string[];
+  unlockedFrames: string[];
+  busy: boolean;
+  onSelect: (type: "title" | "frame", id: string) => void;
+}) {
+  const hasAny = unlockedTitles.length > 0 || unlockedFrames.length > 0;
+  return (
+    <Section title="Cosmetics">
+      {!hasAny ? (
+        <p className="text-sm text-muted">
+          No cosmetics unlocked yet. Visit the <span className="text-hood-green">Store</span> to unlock titles and frames.
+        </p>
+      ) : (
+        <div className="space-y-4">
+          {unlockedTitles.length > 0 && (
+            <div>
+              <div className="mb-2 text-[10px] uppercase tracking-[0.2em] text-muted">Active Title</div>
+              <div className="flex flex-wrap gap-2">
+                <Chip label="None" active={!activeTitle} disabled={busy} onClick={() => onSelect("title", "")} />
+                {unlockedTitles.map((id) => (
+                  <Chip key={id} label={TITLES[id]?.label ?? id} active={activeTitle === id} disabled={busy} onClick={() => onSelect("title", id)} />
+                ))}
+              </div>
+            </div>
+          )}
+          {unlockedFrames.length > 0 && (
+            <div>
+              <div className="mb-2 text-[10px] uppercase tracking-[0.2em] text-muted">Active Frame</div>
+              <div className="flex flex-wrap gap-2">
+                <Chip label="None" active={!activeFrame} disabled={busy} onClick={() => onSelect("frame", "")} />
+                {unlockedFrames.map((id) => (
+                  <Chip key={id} label={FRAMES[id]?.label ?? id} active={activeFrame === id} disabled={busy} onClick={() => onSelect("frame", id)} />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Chip({ label, active, disabled, onClick }: { label: string; active: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={active}
+      className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-widest transition-colors disabled:opacity-50 ${
+        active ? "border-hood-green bg-hood-green/[0.1] text-hood-green" : "border-white/15 text-muted hover:border-white/30 hover:text-white"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  HC activity / history                                                     */
+/* -------------------------------------------------------------------------- */
+function HcHistory({ items, hasMore, loading, onMore }: { items: HistoryItem[]; hasMore: boolean; loading: boolean; onMore: () => void }) {
+  return (
+    <Section title="HC Activity">
+      {items.length === 0 ? (
+        <p className="flex items-center gap-2 text-sm text-muted">
+          <History className="h-4 w-4" /> No point activity yet.
+        </p>
+      ) : (
+        <>
+          <ul className="divide-y divide-white/[0.05]">
+            {items.map((it, i) => {
+              const amt = BigInt(it.amountMicro);
+              const positive = amt >= 0n;
+              return (
+                <li key={`${it.createdAtMs}-${i}`} className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm text-white/90">{historyLabel(it)}</div>
+                    <div className="text-[11px] text-muted">{new Date(it.createdAtMs).toLocaleDateString()}</div>
+                  </div>
+                  <div className={`shrink-0 font-semibold tabular-nums ${positive ? "text-hood-green" : "text-red-300"}`}>
+                    {positive ? "+" : "−"}
+                    {formatWholeHc(amt < 0n ? -amt : amt)} HC
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {hasMore && (
+            <button
+              onClick={onMore}
+              disabled={loading}
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition-colors hover:border-hood-green/50 hover:text-hood-green disabled:opacity-50"
+            >
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {loading ? "Loading…" : "Load more"}
+            </button>
+          )}
+        </>
+      )}
+    </Section>
   );
 }
 

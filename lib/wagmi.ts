@@ -1,27 +1,28 @@
 /**
- * wagmi client config — MetaMask-only for the current launch.
+ * wagmi client config — multi-wallet via EIP-6963.
  *
- * We do NOT register a generic `injected()` connector (which would grab
- * whatever wallet owns `window.ethereum` — often Trust Wallet when several are
- * installed). Instead we rely on EIP-6963 discovery: each announced wallet
- * becomes its own connector whose `id` is its rdns (MetaMask → "io.metamask",
- * Trust → "com.trustwallet.app"). The UI then connects ONLY to the
- * `io.metamask` connector. No WalletConnect/Reown.
+ * We do NOT register a generic `injected()` connector. A generic injected
+ * connector grabs whatever wallet happens to own `window.ethereum` — which is
+ * ambiguous when several extensions are installed and can silently connect to
+ * the wrong provider. Instead we rely on standards-based EIP-6963 discovery:
+ * every installed wallet announces itself, and wagmi turns each announcement
+ * into its own connector whose `id` is the wallet's rdns
+ * (MetaMask → "io.metamask", Rabby → "io.rabby", Coinbase → "com.coinbase.wallet",
+ * Trust → "com.trustwallet.app", …). The UI lets the user pick which of the
+ * discovered wallets to connect to, and `connect()` targets that exact
+ * announced provider — never `window.ethereum`. No WalletConnect/Reown.
+ *
+ * Because each provider announces exactly once under a unique rdns, duplicate
+ * entries do not arise by construction; `buildWalletOptions` additionally
+ * de-duplicates by id as a safeguard.
  */
 import { http, createConfig } from "wagmi";
 import { robinhoodChain, PUBLIC_RPC_URL } from "./chain";
 
-/** EIP-6963 rdns that uniquely identifies the MetaMask extension. */
-export const METAMASK_RDNS = "io.metamask";
-
-/** True if a discovered connector is MetaMask (by rdns, name as a fallback). */
-export function isMetaMaskConnector(c: { id?: string; name?: string }): boolean {
-  return c.id === METAMASK_RDNS || c.name?.toLowerCase() === "metamask";
-}
-
 export const wagmiConfig = createConfig({
   chains: [robinhoodChain],
-  // EIP-6963 discovery on; no manual injected connector (avoids Trust Wallet).
+  // EIP-6963 discovery on; no manual injected connector (avoids grabbing the
+  // wrong `window.ethereum` when multiple wallet extensions are installed).
   multiInjectedProviderDiscovery: true,
   connectors: [],
   transports: {
@@ -35,3 +36,13 @@ declare module "wagmi" {
     config: typeof wagmiConfig;
   }
 }
+
+// Pure wallet-selection logic lives in ./walletOptions (no wagmi/viem runtime),
+// re-exported here so callers have a single wallet module to import from.
+export {
+  FEATURED_WALLETS,
+  INSTALL_SUGGESTIONS,
+  buildWalletOptions,
+  type DiscoveredConnector,
+  type WalletOption,
+} from "./walletOptions";

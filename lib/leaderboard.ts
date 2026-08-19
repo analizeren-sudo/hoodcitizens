@@ -1,10 +1,14 @@
 /**
  * Server-only leaderboard: 24h snapshot builder + reader.
  *
- * Build (cron): acquire the DB build lock, compute each participant's TOTAL HC
- * (live staking micro READ-ONLY + mission adjustments), rank with the pure
- * tie-break rules, attach X username + active Genesis, write entries, mark the
- * snapshot complete. A failure leaves the previous complete snapshot live.
+ * A SINGLE permanent ALL-TIME leaderboard ranked by LIFETIME HC EARNED (live
+ * staking micro READ-ONLY + earning ledger adjustments). Store purchases are
+ * debits and are excluded from the earned score, so spending never lowers rank.
+ *
+ * Build (cron): acquire the DB build lock, compute each participant's lifetime
+ * earned, rank with the pure tie-break rules, attach X username + active Genesis,
+ * write entries, mark the snapshot complete. A failure leaves the previous
+ * complete snapshot live.
  *
  * Read (frontend): the latest COMPLETE snapshot, paginated, plus the connected
  * wallet's own rank.
@@ -14,6 +18,7 @@ import { getAddress } from "viem";
 import { supabaseAdmin } from "./supabaseAdmin";
 import { getStakingLeaderboardRows } from "./hcLedger";
 import { evaluateWalletGenesis } from "./genesis";
+import { isEarningAdjustment } from "./earnedScore";
 import { combineTotalMicro, rankEntries, type RankInput } from "./leaderboardRank";
 
 export type BuildResult = { ok: boolean; code?: string; snapshotId?: string; totalRanked?: number };
@@ -38,27 +43,34 @@ export async function buildLeaderboardSnapshot(): Promise<BuildResult> {
     // 1) staking totals (read-only) for every participant
     const stakingRows = await getStakingLeaderboardRows();
 
-    // 2) point adjustments per wallet (mission rewards)
-    const { data: adj } = await sb.from("hc_points_adjustments").select("wallet, amount_micro");
-    const adjByWallet = new Map<string, bigint>();
-    for (const a of (adj ?? []) as { wallet: string; amount_micro: string }[]) {
-      adjByWallet.set(a.wallet, (adjByWallet.get(a.wallet) ?? 0n) + BigInt(a.amount_micro || "0"));
+    // 2) point adjustments per wallet. LIFETIME EARNED counts EARNING rows only
+    //    (excludes STORE_PURCHASE debits) so spending never lowers rank.
+    const { data: adj } = await sb
+      .from("hc_points_adjustments")
+      .select("wallet, amount_micro, tx_type");
+    const earnedAdjByWallet = new Map<string, bigint>();
+    for (const a of (adj ?? []) as { wallet: string; amount_micro: string; tx_type: string | null }[]) {
+      const amt = BigInt(a.amount_micro || "0");
+      if (isEarningAdjustment({ amountMicro: amt, txType: a.tx_type ?? "ADMIN_ADJUSTMENT" })) {
+        earnedAdjByWallet.set(a.wallet, (earnedAdjByWallet.get(a.wallet) ?? 0n) + amt);
+      }
     }
 
-    // Union of all wallets that have any points (staking or adjustments).
+    // Union of all wallets that have any points (staking or earning adjustments).
     const wallets = new Set<string>();
     for (const r of stakingRows) wallets.add(r.wallet);
-    for (const w of adjByWallet.keys()) wallets.add(w);
+    for (const w of earnedAdjByWallet.keys()) wallets.add(w);
 
     const stakingByWallet = new Map(stakingRows.map((r) => [r.wallet, r]));
 
-    // 3) build rank inputs (total = staking + adjustments)
+    // 3) build rank inputs. LIFETIME points = staking + earning adjustments.
     const rankInputs: RankInput[] = [];
     for (const wallet of wallets) {
       const s = stakingByWallet.get(wallet);
       const stakingMicro = s?.stakingMicro ?? "0";
-      const adjMicro = (adjByWallet.get(wallet) ?? 0n).toString();
-      const pointsMicro = combineTotalMicro(stakingMicro, adjMicro);
+      const earnedAdjMicro = (earnedAdjByWallet.get(wallet) ?? 0n).toString();
+      const pointsMicro = combineTotalMicro(stakingMicro, earnedAdjMicro);
+
       if (BigInt(pointsMicro) <= 0n) continue; // skip zero-point wallets
       rankInputs.push({
         wallet,
@@ -156,16 +168,18 @@ async function latestCompleteSnapshot() {
   return (data as { id: string; computed_at: string; total_ranked: number } | null) ?? null;
 }
 
-function mapEntry(e: {
+type EntryRow = {
   rank: number;
   wallet: string;
   points_micro: string;
   staked_count: number;
   is_genesis: boolean;
   x_username: string | null;
-}): LeaderboardEntry {
+};
+
+function mapEntry(e: EntryRow): LeaderboardEntry {
   return {
-    rank: e.rank,
+    rank: e.rank ?? 0,
     wallet: e.wallet,
     pointsMicro: e.points_micro,
     stakedCount: e.staked_count,
@@ -174,19 +188,27 @@ function mapEntry(e: {
   };
 }
 
-/** Read the latest complete leaderboard: top `limit` + the connected wallet's row. */
+const ENTRY_COLS = "rank, wallet, points_micro, staked_count, is_genesis, x_username";
+
+/**
+ * Read the latest complete leaderboard: top `limit` ranked by lifetime earned +
+ * the connected wallet's own row.
+ */
 export async function getLeaderboard(
   viewerWallet: string | null,
   limit = 100,
   offset = 0
 ): Promise<LeaderboardPage> {
   const snap = await latestCompleteSnapshot();
-  if (!snap) return { snapshotId: null, computedAt: null, totalRanked: 0, entries: [], you: null };
+  const base = { snapshotId: null, computedAt: null, totalRanked: 0, entries: [], you: null };
+  if (!snap) return base as LeaderboardPage;
 
   const cappedLimit = Math.min(Math.max(limit, 1), 200);
-  const { data: rows } = await supabaseAdmin()
+  const sb = supabaseAdmin();
+
+  const { data: rows } = await sb
     .from("hc_leaderboard_entries")
-    .select("rank, wallet, points_micro, staked_count, is_genesis, x_username")
+    .select(ENTRY_COLS)
     .eq("snapshot_id", snap.id)
     .order("rank", { ascending: true })
     .range(offset, offset + cappedLimit - 1);
@@ -194,20 +216,21 @@ export async function getLeaderboard(
   let you: LeaderboardEntry | null = null;
   if (viewerWallet) {
     const w = getAddress(viewerWallet).toLowerCase();
-    const { data: mine } = await supabaseAdmin()
+    const { data: mine } = await sb
       .from("hc_leaderboard_entries")
-      .select("rank, wallet, points_micro, staked_count, is_genesis, x_username")
+      .select(ENTRY_COLS)
       .eq("snapshot_id", snap.id)
       .eq("wallet", w)
       .maybeSingle();
-    if (mine) you = mapEntry(mine as Parameters<typeof mapEntry>[0]);
+    const row = mine as EntryRow | null;
+    if (row) you = mapEntry(row);
   }
 
   return {
     snapshotId: snap.id,
     computedAt: snap.computed_at,
     totalRanked: snap.total_ranked,
-    entries: ((rows ?? []) as Parameters<typeof mapEntry>[0][]).map(mapEntry),
+    entries: ((rows ?? []) as EntryRow[]).map(mapEntry),
     you,
   };
 }

@@ -7,9 +7,17 @@
 import "server-only";
 import { getAddress } from "viem";
 import { supabaseAdmin } from "./supabaseAdmin";
-import { getWalletState } from "./hcLedger";
+import { getWalletState, getStakeDurations } from "./hcLedger";
 import { evaluateWalletGenesis } from "./genesis";
-import { isMissionEligible, missionState, type MissionCriteria, type MissionState } from "./missionsCriteria";
+import { getProfile } from "./profile";
+import {
+  isMissionEligible,
+  missionState,
+  missionProgress,
+  type MissionContext,
+  type MissionCriteria,
+  type MissionState,
+} from "./missionsCriteria";
 
 export type MissionView = {
   key: string;
@@ -20,7 +28,9 @@ export type MissionView = {
   state: MissionState;
   eligible: boolean;
   claimed: boolean;
+  category: string;
   sortOrder: number;
+  progress: { current: number; target: number; unit: string } | null;
 };
 
 type MissionRow = {
@@ -31,24 +41,31 @@ type MissionRow = {
   criteria: MissionCriteria;
   reward_micro: string;
   active: boolean;
+  category: string;
   sort_order: number;
 };
 
-async function loadContext(wallet: string) {
-  const state = await getWalletState(wallet);
-  const genesis = await evaluateWalletGenesis(wallet); // read path (cached, non-fresh)
+async function loadContext(wallet: string): Promise<MissionContext> {
+  const [state, genesis, durations, profile] = await Promise.all([
+    getWalletState(wallet),
+    evaluateWalletGenesis(wallet), // read path (cached, non-fresh)
+    getStakeDurations(wallet),
+    getProfile(wallet),
+  ]);
   return {
     profileExists: true, // an authenticated SIWE session implies a wallet identity
     ownedCount: state.ownedTokenIds.length,
     stakedCount: state.activeCount,
     genesisActive: genesis.badgeActive,
+    discordLinked: Boolean(profile?.discord_user_id),
+    maxActiveStakeDays: durations.maxActiveDays,
   };
 }
 
 async function activeMissions(): Promise<MissionRow[]> {
   const { data, error } = await supabaseAdmin()
     .from("hc_missions")
-    .select("id, key, title, description, criteria, reward_micro, active, sort_order")
+    .select("id, key, title, description, criteria, reward_micro, active, category, sort_order")
     .eq("active", true)
     .order("sort_order", { ascending: true });
   if (error) throw new Error("missions_read_failed");
@@ -84,7 +101,9 @@ export async function listMissionsForWallet(walletInput: string): Promise<Missio
       state: missionState(eligible, isClaimed),
       eligible,
       claimed: isClaimed,
+      category: m.category,
       sortOrder: m.sort_order,
+      progress: missionProgress(m.criteria, ctx),
     };
   });
 }

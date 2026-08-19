@@ -13,8 +13,10 @@ export type WalletState = {
   wallet: string;
   serverTimeMs: number;
   balanceMicro: string; // staking-only
-  adjustmentsMicro: string; // mission rewards etc.
-  totalMicro: string; // headline total = staking + adjustments
+  adjustmentsMicro: string; // net of rewards − store spends
+  totalMicro: string; // SPENDABLE = staking + adjustments (headline)
+  spendableMicro: string; // explicit alias of totalMicro
+  earnedMicro: string; // lifetime earned (never lowered by spending)
   activeCount: number;
   ratePerDay: number;
   ownedTokenIds: number[];
@@ -115,15 +117,34 @@ export async function fetchGenesis(): Promise<GenesisStatus> {
   return res.json() as Promise<GenesisStatus>;
 }
 
+export type AchievementView = {
+  key: string;
+  title: string;
+  description: string;
+  icon: string;
+  earned: boolean;
+  earnedAtMs: number | null;
+};
+
 export type ProfileView = {
   wallet: string;
   totalMicro: string;
+  spendableMicro: string;
+  earnedMicro: string;
   stakingMicro: string;
   adjustmentsMicro: string;
   stakedCount: number;
   ownedCount: number;
   genesis: { badgeActive: boolean; state: string };
   rank: number | null;
+  achievements: AchievementView[];
+  cosmetics: {
+    activeTitle: string | null;
+    activeFrame: string | null;
+    unlockedTitles: string[];
+    unlockedFrames: string[];
+    unlockedBadges: string[];
+  };
   profile: {
     xUserId: string | null;
     xUsername: string | null;
@@ -140,6 +161,7 @@ export type DiscordSyncStatus =
   | "synced"
   | "not_linked"
   | "not_in_guild"
+  | "check_failed"
   | "not_configured"
   | "error";
 
@@ -205,8 +227,93 @@ export type MissionView = {
   state: "locked" | "ready" | "claimed";
   eligible: boolean;
   claimed: boolean;
+  category: string;
   sortOrder: number;
+  progress: { current: number; target: number; unit: string } | null;
 };
+
+/** Set the wallet's active title/frame ("" clears). */
+export async function setCosmetic(type: "title" | "frame", id: string): Promise<void> {
+  await postJson<{ ok: true }>("/api/hub/cosmetics", { type, id });
+}
+
+export async function fetchAchievements(): Promise<AchievementView[]> {
+  const res = await fetch("/api/hub/achievements", { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  const body = (await res.json()) as { achievements: AchievementView[] };
+  return body.achievements;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  HC Store                                                                   */
+/* -------------------------------------------------------------------------- */
+export type StoreItem = {
+  key: string;
+  name: string;
+  description: string;
+  itemType: "title" | "frame" | "badge";
+  unlockId: string;
+  priceMicro: string;
+  image: string | null;
+  active: boolean;
+  stock: number | null;
+  perWalletLimit: number;
+  genesisOnly: boolean;
+  startsAtMs: number | null;
+  endsAtMs: number | null;
+  category: string;
+  sortOrder: number;
+  owned: number;
+};
+
+export type StoreView = {
+  spendableMicro: string;
+  genesisActive: boolean;
+  items: StoreItem[];
+};
+
+export async function fetchStore(): Promise<StoreView> {
+  const res = await fetch("/api/hub/store", { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  return res.json() as Promise<StoreView>;
+}
+
+export type PurchaseResponse = {
+  ok: true;
+  spendableMicro: string;
+  itemType: string;
+  unlockId: string;
+  store: StoreView;
+};
+
+export async function purchaseStoreItem(key: string): Promise<PurchaseResponse> {
+  return postJson<PurchaseResponse>("/api/hub/store/purchase", { key });
+}
+
+/* -------------------------------------------------------------------------- */
+/*  HC history                                                                 */
+/* -------------------------------------------------------------------------- */
+export type HistoryItem = {
+  amountMicro: string;
+  txType: string;
+  reference: string | null;
+  createdAtMs: number;
+};
+
+export async function fetchHistory(limit = 20, offset = 0): Promise<{ items: HistoryItem[]; hasMore: boolean }> {
+  const res = await fetch(`/api/hub/history?limit=${limit}&offset=${offset}`, { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HubError((err as { error?: string }).error ?? "request_failed", res.status);
+  }
+  return res.json() as Promise<{ items: HistoryItem[]; hasMore: boolean }>;
+}
 
 export async function fetchMissions(): Promise<MissionView[]> {
   const res = await fetch("/api/hub/missions", { cache: "no-store" });
