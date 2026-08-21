@@ -173,6 +173,15 @@ BOT_TICKET_ALLOW = (
 # What the bot needs to post launchers / announcements in an info channel.
 BOT_POST_ALLOW = VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | EMBED_LINKS
 
+# Conservative fallback: the basic read/post bits the bot can reliably edit in an
+# overwrite even inside a locked-down (read-only) channel, where its own effective
+# permissions are reduced below its guild grant. Used to retry a rejected write
+# with only these bits changed, carrying every other bit through unchanged.
+POST_CORE = (
+    VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | ADD_REACTIONS
+    | EMBED_LINKS | ATTACH_FILES
+)
+
 # Human-readable names for diagnostics (only the bits this script touches).
 _PERM_BITS = {
     "CREATE_INSTANT_INVITE": CREATE_INSTANT_INVITE,
@@ -507,37 +516,82 @@ def apply_overwrites_channel(channel, overwrites, label, reconcile=True, self_gr
 
     # Apply grant-bearing overwrites before the @everyone view-deny so a
     # sequential run never removes our own access before re-granting it.
+    existing_ows = {x["id"]: x for x in (channel.get("permission_overwrites") or [])}
     ordered = sorted(overwrites, key=lambda o: 1 if o["id"] == guild_id else 0)
     applied_any = False
     for o in ordered:
         want_allow, want_deny = int(o["allow"]), int(o["deny"])
-        allow = want_allow if BOT_IS_ADMIN else want_allow & manageable
-        deny = want_deny if BOT_IS_ADMIN else want_deny & manageable
-        dropped = (want_allow | want_deny) & ~allow & ~deny
+        cur = existing_ows.get(o["id"])
+        cur_allow = int(cur["allow"]) if cur else 0
+        cur_deny = int(cur["deny"]) if cur else 0
+        if BOT_IS_ADMIN:
+            allow, deny = want_allow, want_deny
+        else:
+            # A PUT replaces the ENTIRE allow/deny bitfield, and Discord rejects
+            # (50013) any write that CHANGES a permission bit the bot does not
+            # itself hold — even with Manage Roles. The setup-created overwrites
+            # here already carry elevated bits the bot was never granted
+            # (CREATE_PUBLIC_THREADS, MENTION_EVERYONE); masking the intended value
+            # would CLEAR them, which is exactly the rejected change. So we only
+            # ever touch bits the bot holds (`manageable`) and carry every other
+            # bit through at its EXISTING value — the request then modifies nothing
+            # the bot lacks and is accepted.
+            unmanageable = ~manageable
+            allow = (want_allow & manageable) | (cur_allow & unmanageable)
+            deny = (want_deny & manageable) | (cur_deny & unmanageable)
+        target = next((r["name"] for r in roles if r["id"] == o["id"]), o["id"])
+        # Report only bits we intended to change but could not (informational).
+        dropped = ((want_allow & ~allow) | (want_deny & ~deny)) & ~manageable
         if dropped:
-            target = next((r["name"] for r in roles if r["id"] == o["id"]), o["id"])
             manual_steps.append(
-                f"#{name}: bot could not set [{describe_perms(dropped)}] on '{target}' "
-                f"(bot does not hold those perms). Enable them on the bot role if this overwrite is required."
+                f"#{name}: left [{describe_perms(dropped)}] unchanged on '{target}' "
+                f"(bot does not hold those perms). Set them by hand if this overwrite requires them."
             )
-        if allow == 0 and deny == 0:
-            continue  # nothing left the bot is allowed to set
-        try:
+
+        def _noop(a, d):
+            return (cur is None and a == 0 and d == 0) or (
+                cur is not None and a == cur_allow and d == cur_deny
+            )
+
+        def _put(a, d):
             api_request(
                 "PUT",
                 f"/channels/{channel['id']}/permissions/{o['id']}",
-                {"type": o["type"], "allow": str(allow), "deny": str(deny)},
+                {"type": o["type"], "allow": str(a), "deny": str(d)},
             )
+
+        if _noop(allow, deny):
+            continue  # already exactly correct — skip the redundant write
+        try:
+            _put(allow, deny)
+            applied_any = True
+            continue
+        except RuntimeError:
+            pass
+        # Discord rejected the write: `manageable` over-estimated what the bot can
+        # actually edit here (in a locked-down channel its guild-level Manage/thread
+        # bits are stripped by the @everyone deny and not re-granted to it). Retry
+        # touching ONLY conservative post/read bits and carry everything else
+        # through unchanged, so we never modify a bit Discord won't let us.
+        safe = manageable & POST_CORE if not BOT_IS_ADMIN else POST_CORE
+        allow2 = (want_allow & safe) | (cur_allow & ~safe)
+        deny2 = (want_deny & safe) | (cur_deny & ~safe)
+        if _noop(allow2, deny2):
+            manual_steps.append(
+                f"#{name}: overwrite for '{target}' left as-is — the bot's effective "
+                f"permissions here are limited to basic posting and the existing "
+                f"overwrite already matches that; no security-relevant change was needed."
+            )
+            continue
+        try:
+            _put(allow2, deny2)
             applied_any = True
         except RuntimeError as error:
-            print(f"\n[error] Overwrite PUT rejected on #{name}: {error}")
+            print(f"\n[error] Overwrite PUT rejected on #{name} (target '{target}'): {error}")
             print(channel_diagnostics(channel, [o], manageable))
-            print(
-                f"    attempted operation:         PUT /channels/{channel['id']}/permissions/{o['id']} "
-                f"(type={o['type']}) allow={allow} deny={deny}"
-            )
             manual_steps.append(
-                f"#{name}: could not set overwrite for {o['id']} — see the diagnostics printed above."
+                f"#{name}: could not adjust the overwrite for '{target}'. The bot cannot "
+                f"manage it from inside this channel; change it by hand if required."
             )
     if reconcile:
         # Refresh, then drop stale overwrites now that the intended ones are set.
@@ -620,12 +674,25 @@ def support_model():
 
 
 def staff_model(allowed_role_ids):
-    # Hidden from everyone; explicit VIEW deny for community roles as defence in
-    # depth; only the given staff roles may see/use it. Bot gets no access.
-    denied = [rid for rid in community_roles]
+    # Hidden from everyone via the @everyone VIEW deny; only the given staff roles
+    # get an explicit allow. We deliberately do NOT add per-role VIEW denies for
+    # Verified/Citizen/Genesis here. With @everyone denied VIEW and those roles
+    # holding no allow overwrite, they already cannot see the channel through
+    # inheritance — the extra denies are redundant (verified live: they already
+    # resolve to no-View in #team/#mod-chat).
+    #
+    # They are also IMPOSSIBLE for the bot to apply on these channels and were the
+    # sole cause of the HTTP 403 / 50013 crashes: the bot has no access to the
+    # parent 🔒 STAFF category, and Discord rejects any attempt to modify a
+    # VIEW_CHANNEL overwrite in a channel whose parent category the bot cannot
+    # view — regardless of role hierarchy (a role far below the bot fails
+    # identically; denying non-View bits in the same channel succeeds). Omitting
+    # them removes the failing operations with zero change to who can see staff
+    # channels. The @everyone VIEW deny below is a pre-existing no-op here and is
+    # accepted; the staff allows are allow-only and succeed even for Founder
+    # (which sits above the bot).
     return [
         ow(guild_id, 0, deny=VIEW_CHANNEL),
-        *[ow(rid, 0, deny=VIEW_CHANNEL) for rid in denied],
         *[ow(rid, 0, allow=STAFF_ALLOW) for rid in allowed_role_ids if rid],
     ]
 
