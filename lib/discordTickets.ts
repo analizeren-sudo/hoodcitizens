@@ -15,6 +15,7 @@ import {
   addThreadMember,
   sendChannelMessage,
   archiveAndLockThread,
+  deleteChannel,
 } from "./discordBot";
 import {
   ComponentType,
@@ -123,9 +124,14 @@ export type CloseTicketResult =
 
 /**
  * Close a ticket. Only the ticket creator OR a staff member (isStaff, resolved
- * from the interaction's member roles by the caller) may close it. Non-
- * destructive: the thread is locked + archived so the conversation is preserved,
- * never leaked into a public channel.
+ * from the interaction's member roles by the caller) may close it.
+ *
+ * The row is marked `closed` FIRST (before any Discord call), which (a) satisfies
+ * "mark closed before deletion" and (b) immediately frees the one-open-ticket
+ * index so the user can open a fresh ticket right away — even during the short
+ * delete delay. A closing notice is then posted to the thread. The actual thread
+ * DELETE is deferred (see finalizeClosedTicket) so the user briefly sees the
+ * notice; the caller schedules it after responding to the interaction.
  */
 export async function closeTicket(
   ticketId: number,
@@ -153,12 +159,31 @@ export async function closeTicket(
     .eq("id", ticketId);
 
   if (row.thread_id) {
-    // Post the closing notice BEFORE locking/archiving (a locked thread rejects
-    // further posts), then lock + archive to preserve the conversation.
+    // Post the closing notice while the thread is still writable. The thread is
+    // DELETED a few seconds later by finalizeClosedTicket (scheduled by the
+    // route via next/server `after`, so the interaction still ACKs within 3s).
     await sendChannelMessage(row.thread_id, {
-      content: `Ticket closed by <@${closerUserId}>. This thread is now locked and archived.`,
+      content: `Ticket closed by <@${closerUserId}>. This ticket will be deleted shortly.`,
     });
-    await archiveAndLockThread(row.thread_id);
   }
   return { status: "closed", threadId: row.thread_id };
+}
+
+/** How long the closing notice stays visible before the thread is deleted. */
+const TICKET_DELETE_DELAY_MS = 4000;
+
+/**
+ * Deferred finalizer for a just-closed ticket: wait a few seconds so the closing
+ * notice is seen, then PERMANENTLY DELETE the thread. If deletion fails (the
+ * exact Discord status/code/message is logged by deleteChannel), fall back to
+ * lock + archive so the ticket is at least inaccessible. The DB row is already
+ * `closed` by closeTicket, so no path leaves it open.
+ *
+ * Called from the route via `after(...)` — it runs AFTER the interaction has
+ * been acknowledged, so the 3–5s delay never blocks Discord's 3-second deadline.
+ */
+export async function finalizeClosedTicket(threadId: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, TICKET_DELETE_DELAY_MS));
+  const deleted = await deleteChannel(threadId);
+  if (!deleted) await archiveAndLockThread(threadId);
 }

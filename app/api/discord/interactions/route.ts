@@ -16,7 +16,7 @@
  * keep channels clean. All state lives in the database, so the endpoint is
  * stateless and survives restarts/redeploys.
  */
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import {
   InteractionType,
   InteractionResponseType,
@@ -36,7 +36,7 @@ import {
   CODE_LENGTH,
 } from "@/lib/discordVerify";
 import { addVerifiedRole, verifiedRoleId, isInteractionBotConfigured } from "@/lib/discordBot";
-import { openTicket, closeTicket } from "@/lib/discordTickets";
+import { openTicket, closeTicket, finalizeClosedTicket } from "@/lib/discordTickets";
 
 export const runtime = "nodejs"; // node:crypto Ed25519 verification
 export const dynamic = "force-dynamic";
@@ -174,7 +174,13 @@ async function handleComponent(i: Interaction) {
     const res = await closeTicket(ticketId, userId, isStaff);
     switch (res.status) {
       case "closed":
-        return ephemeral("Ticket closed. This thread is now locked and archived.");
+        // Delete the thread a few seconds AFTER we ACK this interaction, so the
+        // user sees the closing notice and Discord's 3s deadline is never missed.
+        if (res.threadId) {
+          const threadId = res.threadId;
+          after(() => finalizeClosedTicket(threadId));
+        }
+        return ephemeral("Ticket closed. This ticket will be deleted shortly.");
       case "forbidden":
         return ephemeral("Only the ticket owner or a team member can close this ticket.");
       case "already_closed":

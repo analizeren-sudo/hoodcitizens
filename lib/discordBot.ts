@@ -182,6 +182,23 @@ export async function addThreadMember(threadId: string, userId: string): Promise
   }
 }
 
+/**
+ * Permanently delete a thread/channel. For a thread this requires only Manage
+ * Threads (the same permission already used to lock+archive) — NOT Manage
+ * Channels or Administrator. Used to remove closed ticket threads entirely.
+ */
+export async function deleteChannel(channelId: string): Promise<boolean> {
+  if (!BOT_TOKEN) return false;
+  try {
+    const res = await botFetch(`/channels/${channelId}`, { method: "DELETE" });
+    if (!res.ok) await logDiscordFailure("delete_thread", res);
+    return res.ok;
+  } catch (err) {
+    console.error("[discord-ticket] delete_thread threw:", (err as Error)?.message);
+    return false;
+  }
+}
+
 /** Lock and archive a thread (non-destructive close — content is preserved). */
 export async function archiveAndLockThread(threadId: string): Promise<boolean> {
   if (!BOT_TOKEN) return false;
