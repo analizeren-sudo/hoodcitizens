@@ -41,6 +41,26 @@ function authHeaders(): Record<string, string> {
   return { authorization: `Bot ${BOT_TOKEN}`, "content-type": "application/json" };
 }
 
+/**
+ * Log a FAILED ticket REST call so Vercel logs show the real HTTP status and
+ * Discord's own error code/message (e.g. 403 code=50013 "Missing Permissions"
+ * when the bot role lacks Create Private Threads / Send Messages in Threads).
+ * Never logs the bot token, auth headers, or request payloads — only the method,
+ * a stable operation label, the status, and Discord's public error code/message.
+ */
+async function logDiscordFailure(op: string, res: Response): Promise<void> {
+  let detail = "";
+  try {
+    const body = (await res.clone().json()) as { code?: number; message?: string };
+    if (body && (body.code !== undefined || body.message)) {
+      detail = ` code=${body.code ?? "?"} message=${JSON.stringify(body.message ?? "")}`;
+    }
+  } catch {
+    /* non-JSON error body — status alone is still useful */
+  }
+  console.error(`[discord-ticket] ${op} failed: HTTP ${res.status}${detail}`);
+}
+
 /** One REST call with a single bounded retry on HTTP 429. Never logs the token. */
 async function botFetch(path: string, init: RequestInit): Promise<Response> {
   const url = `${API_BASE}${path}`;
@@ -102,10 +122,14 @@ export async function sendChannelMessage(
       method: "POST",
       body: JSON.stringify(payload),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await logDiscordFailure("send_channel_message", res);
+      return null;
+    }
     const body = (await res.json()) as { id: string };
     return { id: body.id };
-  } catch {
+  } catch (err) {
+    console.error("[discord-ticket] send_channel_message threw:", (err as Error)?.message);
     return null;
   }
 }
@@ -131,10 +155,16 @@ export async function createPrivateThread(
         invitable: false,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      // The common failure: 403 code=50013 when the bot role lacks
+      // Create Private Threads. Surfaced here so it's visible in Vercel logs.
+      await logDiscordFailure("create_private_thread", res);
+      return null;
+    }
     const body = (await res.json()) as { id: string };
     return { id: body.id };
-  } catch {
+  } catch (err) {
+    console.error("[discord-ticket] create_private_thread threw:", (err as Error)?.message);
     return null;
   }
 }
@@ -144,8 +174,10 @@ export async function addThreadMember(threadId: string, userId: string): Promise
   if (!BOT_TOKEN) return false;
   try {
     const res = await botFetch(`/channels/${threadId}/thread-members/${userId}`, { method: "PUT" });
+    if (!res.ok) await logDiscordFailure("add_thread_member", res);
     return res.ok;
-  } catch {
+  } catch (err) {
+    console.error("[discord-ticket] add_thread_member threw:", (err as Error)?.message);
     return false;
   }
 }
@@ -158,8 +190,10 @@ export async function archiveAndLockThread(threadId: string): Promise<boolean> {
       method: "PATCH",
       body: JSON.stringify({ archived: true, locked: true }),
     });
+    if (!res.ok) await logDiscordFailure("archive_lock_thread", res);
     return res.ok;
-  } catch {
+  } catch (err) {
+    console.error("[discord-ticket] archive_lock_thread threw:", (err as Error)?.message);
     return false;
   }
 }

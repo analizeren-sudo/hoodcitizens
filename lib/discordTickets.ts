@@ -82,7 +82,7 @@ export async function openTicket(
   }
 
   await addThreadMember(thread.id, discordUserId);
-  await sendChannelMessage(thread.id, {
+  const opening = await sendChannelMessage(thread.id, {
     content: `Ticket opened by <@${discordUserId}>. A Hood Citizens team member will assist you shortly. Please describe your issue.`,
     components: [
       {
@@ -98,6 +98,17 @@ export async function openTicket(
       },
     ],
   });
+
+  // If the opening message (which carries the Close button) could not be posted
+  // — e.g. the bot lacks Send Messages in Threads — the thread is unusable. Roll
+  // the ticket back so the user isn't stuck with a phantom "open" row and can
+  // retry once permissions are fixed; hide the empty thread. The Discord API
+  // status/code was already logged by sendChannelMessage.
+  if (!opening) {
+    await archiveAndLockThread(thread.id);
+    await sb.from("discord_tickets").delete().eq("id", ticketId);
+    return { status: "error" };
+  }
 
   await sb.from("discord_tickets").update({ thread_id: thread.id }).eq("id", ticketId);
   return { status: "created", threadId: thread.id };
