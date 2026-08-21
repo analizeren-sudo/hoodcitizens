@@ -109,7 +109,10 @@ ADMINISTRATOR = 1 << 3
 MANAGE_CHANNELS = 1 << 4
 MANAGE_GUILD = 1 << 5
 VIEW_AUDIT_LOG = 1 << 7
+ADD_REACTIONS = 1 << 6
 MANAGE_MESSAGES = 1 << 13
+EMBED_LINKS = 1 << 14
+ATTACH_FILES = 1 << 15
 MENTION_EVERYONE = 1 << 17
 VIEW_CHANNEL = 1 << 10
 SEND_MESSAGES = 1 << 11
@@ -135,19 +138,40 @@ DANGEROUS_EVERYONE = (
 )
 
 NO_THREADS = CREATE_PUBLIC_THREADS | CREATE_PRIVATE_THREADS | MANAGE_THREADS
-# Everything a normal member is denied in a read-only channel.
+# Everything a normal member is denied in a read-only channel. Note this DENIES
+# thread posting/creation — correct for info channels, but NOT for #support,
+# where the ticket owner must be able to post in their own private ticket thread.
 READONLY_DENY = SEND_MESSAGES | SEND_MESSAGES_IN_THREADS | NO_THREADS | MENTION_EVERYONE | MANAGE_MESSAGES
-# What staff (Founder/Team/Moderator) get everywhere they can post.
+# Normal Verified/holder chat: talk + react + share, but never manage or spawn
+# their own threads or ping @everyone. (SEND_MESSAGES_IN_THREADS is allowed so a
+# member can participate in a thread they were added to — e.g. their own ticket.)
+COMMUNITY_ALLOW = (
+    VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | ADD_REACTIONS
+    | EMBED_LINKS | ATTACH_FILES | SEND_MESSAGES_IN_THREADS
+)
+COMMUNITY_DENY = NO_THREADS | MENTION_EVERYONE | MANAGE_MESSAGES
+# What a Verified/holder gets in #support: they may READ the launcher and POST IN
+# THREADS (so their private ticket works), but may NOT chat in the launcher
+# channel itself nor create threads. This is the fix for "You do not have
+# permission to send messages" inside a ticket: the private thread inherits
+# SEND_MESSAGES_IN_THREADS from this parent overwrite.
+SUPPORT_MEMBER_ALLOW = VIEW_CHANNEL | READ_MESSAGE_HISTORY | SEND_MESSAGES_IN_THREADS | ADD_REACTIONS | ATTACH_FILES
+SUPPORT_MEMBER_DENY = SEND_MESSAGES | NO_THREADS | MENTION_EVERYONE | MANAGE_MESSAGES
+# What staff (Founder/Team/Moderator) get everywhere they can post. MANAGE_THREADS
+# lets staff see and act inside every private ticket thread.
 STAFF_ALLOW = (
-    VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | CREATE_PUBLIC_THREADS
+    VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | ADD_REACTIONS
+    | EMBED_LINKS | ATTACH_FILES | CREATE_PUBLIC_THREADS
     | CREATE_PRIVATE_THREADS | SEND_MESSAGES_IN_THREADS | MANAGE_THREADS
     | MANAGE_MESSAGES | MENTION_EVERYONE
 )
 # What the bot needs in #support to run tickets (no Manage Channels, no Admin).
 BOT_TICKET_ALLOW = (
-    VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY
+    VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | EMBED_LINKS
     | CREATE_PRIVATE_THREADS | SEND_MESSAGES_IN_THREADS | MANAGE_THREADS
 )
+# What the bot needs to post launchers / announcements in an info channel.
+BOT_POST_ALLOW = VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | EMBED_LINKS
 
 # Human-readable names for diagnostics (only the bits this script touches).
 _PERM_BITS = {
@@ -160,6 +184,9 @@ _PERM_BITS = {
     "VIEW_AUDIT_LOG": VIEW_AUDIT_LOG,
     "VIEW_CHANNEL": VIEW_CHANNEL,
     "SEND_MESSAGES": SEND_MESSAGES,
+    "ADD_REACTIONS": ADD_REACTIONS,
+    "EMBED_LINKS": EMBED_LINKS,
+    "ATTACH_FILES": ATTACH_FILES,
     "MANAGE_MESSAGES": MANAGE_MESSAGES,
     "READ_MESSAGE_HISTORY": READ_MESSAGE_HISTORY,
     "MENTION_EVERYONE": MENTION_EVERYONE,
@@ -394,24 +421,68 @@ def bot_can_view_channel(channel):
     return bool(perms & VIEW_CHANNEL)
 
 
-def apply_overwrites(name, overwrites, label):
-    """Idempotently set the intended overwrites on a channel.
+# Access-control roles: the ONLY roles allowed to appear in channel overwrites.
+# Everything else (the display-only achievement roles) is stale as an overwrite
+# and is reconciled away so an achievement role can never gate channel access.
+ACCESS_ROLE_IDS = {
+    rid for rid in (
+        founder_role_id, team_role_id, moderator_role_id,
+        verified_role_id, citizen_role_id, genesis_role_id,
+        bot_post_role_id, guild_id,
+    ) if rid
+}
 
-    Instead of replacing the whole permission_overwrites array (which forces the
-    bot to 're-set' every existing overwrite, and 403s if any of them include a
-    bit the bot lacks), we PUT each intended overwrite individually. Every
-    allow/deny is masked to the bits the bot actually holds in this channel so we
-    never trip Discord's "can't grant a permission you don't have" rule (50013).
-    Bits we cannot apply are reported as manual steps rather than aborting.
+
+def reconcile_stale_overwrites(channel, intended_ids):
+    """Remove overwrites that should not exist: any per-member (type=1) overwrite,
+    and any role overwrite for a non-access-control role (i.e. a display/
+    achievement role or a leftover from an earlier setup iteration). Never
+    removes @everyone, a staff/community access role, or the bot's own role."""
+    for o in list(channel.get("permission_overwrites") or []):
+        oid = o["id"]
+        if oid in intended_ids or oid in ACCESS_ROLE_IDS:
+            continue
+        is_member = o.get("type") == 1
+        rname = next((r["name"] for r in roles if r["id"] == oid), None)
+        # Only prune member overwrites and known non-access roles; leave anything
+        # unrecognised in place rather than risk removing something intentional.
+        if not is_member and rname is None:
+            continue
+        try:
+            api_request("DELETE", f"/channels/{channel['id']}/permissions/{oid}")
+            changes.append(
+                f"Removed stale overwrite on #{channel.get('name')} "
+                f"({'member ' + oid if is_member else 'role ' + str(rname)})"
+            )
+        except RuntimeError:
+            pass
+
+
+def apply_overwrites_channel(channel, overwrites, label, reconcile=True, self_grant=True):
+    """Idempotently set the intended overwrites on a channel/category object.
+
+    We PUT each intended overwrite individually (rather than replacing the whole
+    array, which 403s if any existing overwrite includes a bit the bot lacks).
+    Every allow/deny is masked to the bits the bot actually holds in this channel
+    so we never trip Discord's "can't grant a permission you don't have" (50013).
+    Bits we cannot apply are reported as manual steps rather than aborting. When
+    reconcile=True, stale/leaked overwrites are removed afterwards so re-running
+    converges the channel to exactly the intended model.
+
+    self_grant=False keeps the bot from inserting itself into a channel it cannot
+    already manage (used for STAFF channels, so the bot never gains staff access
+    just to harden them — they are already private from setup).
     """
-    channel = find_text_channel(name)
-    if channel is None:
-        manual_steps.append(f"Channel #{name} not found — run setup_hood_citizens_discord.py first, then re-run this.")
-        return None
-
+    name = channel.get("name")
+    if not self_grant and not bot_can_view_channel(channel):
+        manual_steps.append(
+            f"#{name}: left as-is (staff-only; bot has no access there by design). "
+            f"Verify in Server Settings that only the intended staff roles can view it."
+        )
+        return channel
     # Repair the bot's own view FIRST so we never hide ourselves mid-run, then
     # refresh the channel so effective-permission math sees the repaired state.
-    if bot_post_role_id and not bot_can_view_channel(channel):
+    if self_grant and bot_post_role_id and not bot_can_view_channel(channel):
         try:
             api_request(
                 "PUT",
@@ -468,67 +539,160 @@ def apply_overwrites(name, overwrites, label):
             manual_steps.append(
                 f"#{name}: could not set overwrite for {o['id']} — see the diagnostics printed above."
             )
+    if reconcile:
+        # Refresh, then drop stale overwrites now that the intended ones are set.
+        try:
+            channel = api_request("GET", f"/channels/{channel['id']}")
+        except RuntimeError:
+            pass
+        reconcile_stale_overwrites(channel, {o["id"] for o in overwrites})
     if applied_any:
         changes.append(f"Permissions hardened: #{name} ({label})")
     return channel
 
 
+def apply_overwrites(name, overwrites, label):
+    """Name-based wrapper around apply_overwrites_channel (text channels)."""
+    channel = find_text_channel(name)
+    if channel is None:
+        manual_steps.append(f"Channel #{name} not found — run setup_hood_citizens_discord.py first, then re-run this.")
+        return None
+    return apply_overwrites_channel(channel, overwrites, label)
+
+
 # ---------------------------------------------------------------------------
-# 3. Info / onboarding channels — read-only, no member threads, visible to all.
+# 3. Intended permission model, per channel CLASS.
+#
+# We classify EVERY live channel (not a hardcoded list) by its category + name so
+# channels added later, or missed by earlier runs, are hardened consistently. The
+# overwrite set for each class is fully explicit (allow AND deny), so it corrects
+# drift on re-run regardless of the channel's current state.
 # ---------------------------------------------------------------------------
-info_readonly = [
-    ow(guild_id, 0, allow=VIEW_CHANNEL | READ_MESSAGE_HISTORY, deny=READONLY_DENY),
-    *staff_overwrites(),
-    *bot_view_overwrite(allow=VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY),
+community_roles = [rid for rid in (verified_role_id, citizen_role_id, genesis_role_id) if rid]
+holder_roles = [rid for rid in (citizen_role_id, genesis_role_id) if rid]
+
+
+def info_model():
+    # Public, read-only onboarding. Everyone can read; only staff + bot post.
+    return [
+        ow(guild_id, 0, allow=VIEW_CHANNEL | READ_MESSAGE_HISTORY, deny=READONLY_DENY),
+        *staff_overwrites(),
+        *bot_view_overwrite(allow=BOT_POST_ALLOW),
+    ]
+
+
+def community_model():
+    # Verified-gated normal chat. Verified/Citizen/Genesis get full chat; hidden
+    # from unverified @everyone; members cannot spawn their own threads.
+    return [
+        ow(guild_id, 0, deny=VIEW_CHANNEL),
+        *[ow(rid, 0, allow=COMMUNITY_ALLOW, deny=COMMUNITY_DENY) for rid in community_roles],
+        *staff_overwrites(),
+        *bot_view_overwrite(),
+    ]
+
+
+def holder_model():
+    # #citizens: holders + staff only. Verified is explicitly denied VIEW so a
+    # merely-verified (non-holder) user never sees holder chat.
+    return [
+        ow(guild_id, 0, deny=VIEW_CHANNEL),
+        *([ow(verified_role_id, 0, deny=VIEW_CHANNEL)] if verified_role_id else []),
+        *[ow(rid, 0, allow=COMMUNITY_ALLOW, deny=COMMUNITY_DENY) for rid in holder_roles],
+        *staff_overwrites(),
+        *bot_view_overwrite(),
+    ]
+
+
+def support_model():
+    # #support launcher. Verified/holders may READ and POST IN THREADS (so their
+    # private ticket works) but NOT chat in the launcher nor create threads. The
+    # bot gets private-thread + manage-thread rights to run tickets. THIS is the
+    # fix for "You do not have permission to send messages" inside a ticket.
+    model = [
+        ow(guild_id, 0, deny=VIEW_CHANNEL),
+        *[ow(rid, 0, allow=SUPPORT_MEMBER_ALLOW, deny=SUPPORT_MEMBER_DENY) for rid in community_roles],
+        *staff_overwrites(),
+    ]
+    if bot_post_role_id:
+        model.append(ow(bot_post_role_id, 0, allow=BOT_TICKET_ALLOW))
+    return model
+
+
+def staff_model(allowed_role_ids):
+    # Hidden from everyone; explicit VIEW deny for community roles as defence in
+    # depth; only the given staff roles may see/use it. Bot gets no access.
+    denied = [rid for rid in community_roles]
+    return [
+        ow(guild_id, 0, deny=VIEW_CHANNEL),
+        *[ow(rid, 0, deny=VIEW_CHANNEL) for rid in denied],
+        *[ow(rid, 0, allow=STAFF_ALLOW) for rid in allowed_role_ids if rid],
+    ]
+
+
+def category_of(channel):
+    parent = next((c for c in channels if c["id"] == channel.get("parent_id")), None)
+    return normalize(parent["name"]) if parent else ""
+
+
+def classify(channel):
+    """Return (class_name, model, label) for a text channel, or None to skip."""
+    name = normalize(channel["name"])
+    cat = category_of(channel)
+    info_names = {"welcome", "rules", "announcements", "official-links", "verify"}
+    if name in info_names or "information" in cat:
+        return ("info", info_model(), "read-only onboarding")
+    if name == "citizens":
+        return ("holder", holder_model(), "holder-only")
+    if name == "support" or "support" in cat:
+        return ("support", support_model(), "ticket launcher + private-thread posting")
+    if "community" in cat:
+        return ("community", community_model(), "verified-gated community chat")
+    if name in ("team",):
+        return ("staff", staff_model([founder_role_id, team_role_id]), "staff: Founder+Team")
+    if name in ("mod-chat", "mod", "moderation"):
+        return ("staff", staff_model([founder_role_id, team_role_id, moderator_role_id]), "staff: Founder+Team+Mod")
+    if "staff" in cat:
+        return ("staff", staff_model([founder_role_id, team_role_id, moderator_role_id]), "staff-only")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 3a. Harden the CATEGORIES first so channels inherit a correct baseline.
+# ---------------------------------------------------------------------------
+category_models = [
+    ("information", info_model(), "info category baseline"),
+    ("community", community_model(), "community category baseline"),
+    ("support", support_model(), "support category baseline"),
+    ("staff", staff_model([founder_role_id, team_role_id, moderator_role_id]), "staff category baseline"),
 ]
-for ch_name in ("welcome", "rules", "announcements", "official-links", "verify"):
-    apply_overwrites(ch_name, info_readonly, "read-only, no threads for members")
+for cat_key, model, label in category_models:
+    category = next(
+        (c for c in channels if c.get("type") == 4 and cat_key in normalize(c["name"])), None
+    )
+    if category is not None:
+        apply_overwrites_channel(category, model, label, self_grant=(cat_key != "staff"))
 
 
 # ---------------------------------------------------------------------------
-# 4. Community channels — gated behind Verified; holders keep access; no member threads.
+# 3b. Harden EVERY live text channel by its inferred class.
 # ---------------------------------------------------------------------------
-community_allow_roles = [verified_role_id, citizen_role_id, genesis_role_id]
-community_overwrites = [
-    ow(guild_id, 0, deny=VIEW_CHANNEL),
-    *[ow(rid, 0, allow=VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | SEND_MESSAGES_IN_THREADS,
-         deny=NO_THREADS | MENTION_EVERYONE)
-      for rid in community_allow_roles if rid],
-    *staff_overwrites(),
-    *bot_view_overwrite(),
-]
-for ch_name in ("general", "suggestions", "media"):
-    apply_overwrites(ch_name, community_overwrites, "verified-gated, no member threads")
-
-
-# ---------------------------------------------------------------------------
-# 5. #citizens — holder-only preserved EXACTLY; only add no-member-threads.
-# ---------------------------------------------------------------------------
-holder_roles = [citizen_role_id, genesis_role_id, moderator_role_id, team_role_id, founder_role_id]
-citizens_overwrites = [
-    ow(guild_id, 0, deny=VIEW_CHANNEL),
-    *[ow(rid, 0, allow=VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | SEND_MESSAGES_IN_THREADS,
-         deny=NO_THREADS | MENTION_EVERYONE)
-      for rid in (citizen_role_id, genesis_role_id) if rid],
-    *staff_overwrites(),
-    *bot_view_overwrite(),
-]
-apply_overwrites("citizens", citizens_overwrites, "holder-only preserved, no member threads")
-
-
-# ---------------------------------------------------------------------------
-# 6. #support — read-only launcher, gated behind Verified; bot runs tickets here.
-# ---------------------------------------------------------------------------
-support_overwrites = [
-    ow(guild_id, 0, deny=VIEW_CHANNEL),
-    *[ow(rid, 0, allow=VIEW_CHANNEL | READ_MESSAGE_HISTORY,
-         deny=SEND_MESSAGES | SEND_MESSAGES_IN_THREADS | NO_THREADS | MENTION_EVERYONE)
-      for rid in community_allow_roles if rid],
-    *staff_overwrites(),
-]
-if bot_post_role_id:
-    support_overwrites.append(ow(bot_post_role_id, 0, allow=BOT_TICKET_ALLOW))
-support_channel = apply_overwrites("support", support_overwrites, "read-only launcher, bot ticket rights")
+support_channel = None
+verify_channel = None
+for channel in [c for c in channels if c.get("type") == 0]:
+    result = classify(channel)
+    if result is None:
+        manual_steps.append(
+            f"#{channel['name']} did not match any known class (category "
+            f"{category_of(channel) or 'none'}) — review its access manually."
+        )
+        continue
+    class_name, model, label = result
+    updated = apply_overwrites_channel(channel, model, label, self_grant=(class_name != "staff"))
+    if normalize(channel["name"]) == "support":
+        support_channel = updated
+    if normalize(channel["name"]) == "verify":
+        verify_channel = updated
 
 
 # ---------------------------------------------------------------------------
@@ -595,25 +759,41 @@ set_launcher(
 
 
 # ---------------------------------------------------------------------------
-# 8. Archive + lock stray threads in read-only channels (non-destructive cleanup).
+# 8. Clean stray threads.
+#   * Info/onboarding channels must have NO threads at all → any thread there is
+#     junk (e.g. "I'm very excited") and is DELETED.
+#   * #support threads are TICKETS owned by the ticket system → never touched.
+#   * Community channels: a stray thread is locked+archived (non-destructive), as
+#     it may hold real conversation.
 # ---------------------------------------------------------------------------
-readonly_channel_ids = {
+info_channel_ids = {
     c["id"]
-    for name in ("welcome", "rules", "announcements", "official-links", "verify", "support")
+    for name in ("welcome", "rules", "announcements", "official-links", "verify")
     for c in [find_text_channel(name)]
     if c
 }
+support_ch = find_text_channel("support")
+support_id = support_ch["id"] if support_ch else None
 try:
     active = api_request("GET", f"/guilds/{guild_id}/threads/active")
     for thread in active.get("threads", []):
-        if thread.get("parent_id") in readonly_channel_ids and not (thread.get("thread_metadata") or {}).get("locked"):
+        parent = thread.get("parent_id")
+        if parent == support_id:
+            continue  # ticket thread — owned by the ticket system
+        if parent in info_channel_ids:
+            try:
+                api_request("DELETE", f"/channels/{thread['id']}")
+                changes.append(f"Deleted junk thread '{thread.get('name')}' from a read-only info channel")
+            except RuntimeError:
+                manual_steps.append(f"Could not delete stray thread '{thread.get('name')}' — remove it manually.")
+        elif not (thread.get("thread_metadata") or {}).get("locked"):
             try:
                 api_request("PATCH", f"/channels/{thread['id']}", {"archived": True, "locked": True})
-                changes.append(f"Archived+locked stray thread '{thread.get('name')}' in a read-only channel")
+                changes.append(f"Archived+locked stray thread '{thread.get('name')}'")
             except RuntimeError:
                 pass
 except RuntimeError:
-    manual_steps.append("Could not enumerate active threads to clean up — do a quick manual sweep of #verify for stray threads.")
+    manual_steps.append("Could not enumerate active threads to clean up — do a quick manual sweep for stray threads.")
 
 
 # ---------------------------------------------------------------------------
