@@ -1,0 +1,153 @@
+/**
+ * Support ticket system for the Discord interaction bot. A ticket is a PRIVATE
+ * thread in #support that only its creator + staff (via Manage Threads) + the bot
+ * can see. State lives in public.discord_tickets so it survives bot restarts, and
+ * a DB partial-unique index guarantees at most one OPEN ticket per user.
+ *
+ * No paid ticket bot, no new infrastructure — private threads + one small table.
+ */
+import "server-only";
+import { supabaseAdmin, isAdminConfigured } from "./supabaseAdmin";
+import {
+  isTicketBotConfigured,
+  supportChannelId,
+  createPrivateThread,
+  addThreadMember,
+  sendChannelMessage,
+  archiveAndLockThread,
+} from "./discordBot";
+import {
+  ComponentType,
+  ButtonStyle,
+  buildCustomId,
+  CustomId,
+} from "./discordInteractions";
+import { ticketThreadName } from "./discordTicketsCore";
+
+export { ticketThreadName } from "./discordTicketsCore";
+
+export type OpenTicketResult =
+  | { status: "created"; threadId: string }
+  | { status: "exists"; threadId: string | null }
+  | { status: "unconfigured" }
+  | { status: "error" };
+
+/**
+ * Open a ticket for a user. Enforces one-open-ticket-per-user (DB), creates the
+ * private thread, adds the user, and posts the opening message with a Close
+ * button. On any failure after the row is reserved, the row is rolled back so the
+ * user is never stuck with a phantom "open" ticket.
+ */
+export async function openTicket(
+  discordUserId: string,
+  username: string | null
+): Promise<OpenTicketResult> {
+  if (!isAdminConfigured || !isTicketBotConfigured) return { status: "unconfigured" };
+  const sb = supabaseAdmin();
+
+  // Already has an open ticket?
+  const { data: open } = await sb
+    .from("discord_tickets")
+    .select("thread_id")
+    .eq("discord_user_id", discordUserId)
+    .eq("status", "open")
+    .maybeSingle();
+  if (open) return { status: "exists", threadId: (open as { thread_id: string | null }).thread_id };
+
+  // Reserve the ticket row (the partial-unique index rejects a concurrent 2nd open).
+  const { data: inserted, error: insertErr } = await sb
+    .from("discord_tickets")
+    .insert({ discord_user_id: discordUserId, discord_username: username, status: "open" })
+    .select("id")
+    .single();
+  if (insertErr || !inserted) {
+    // Unique-violation → a concurrent request already opened one.
+    const { data: race } = await sb
+      .from("discord_tickets")
+      .select("thread_id")
+      .eq("discord_user_id", discordUserId)
+      .eq("status", "open")
+      .maybeSingle();
+    if (race) return { status: "exists", threadId: (race as { thread_id: string | null }).thread_id };
+    return { status: "error" };
+  }
+
+  const ticketId = (inserted as { id: number }).id;
+  const name = ticketThreadName(username, ticketId);
+
+  const thread = await createPrivateThread(supportChannelId(), name);
+  if (!thread) {
+    await sb.from("discord_tickets").delete().eq("id", ticketId); // rollback
+    return { status: "error" };
+  }
+
+  await addThreadMember(thread.id, discordUserId);
+  await sendChannelMessage(thread.id, {
+    content: `Ticket opened by <@${discordUserId}>. A Hood Citizens team member will assist you shortly. Please describe your issue.`,
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.DANGER,
+            label: "Close Ticket",
+            custom_id: buildCustomId(CustomId.TICKET_CLOSE, String(ticketId)),
+          },
+        ],
+      },
+    ],
+  });
+
+  await sb.from("discord_tickets").update({ thread_id: thread.id }).eq("id", ticketId);
+  return { status: "created", threadId: thread.id };
+}
+
+export type CloseTicketResult =
+  | { status: "closed"; threadId: string | null }
+  | { status: "not_found" }
+  | { status: "already_closed" }
+  | { status: "forbidden" }
+  | { status: "unconfigured" };
+
+/**
+ * Close a ticket. Only the ticket creator OR a staff member (isStaff, resolved
+ * from the interaction's member roles by the caller) may close it. Non-
+ * destructive: the thread is locked + archived so the conversation is preserved,
+ * never leaked into a public channel.
+ */
+export async function closeTicket(
+  ticketId: number,
+  closerUserId: string,
+  isStaff: boolean
+): Promise<CloseTicketResult> {
+  if (!isAdminConfigured || !isTicketBotConfigured) return { status: "unconfigured" };
+  const sb = supabaseAdmin();
+
+  const { data } = await sb
+    .from("discord_tickets")
+    .select("discord_user_id, thread_id, status")
+    .eq("id", ticketId)
+    .maybeSingle();
+  if (!data) return { status: "not_found" };
+  const row = data as { discord_user_id: string; thread_id: string | null; status: string };
+  if (row.status === "closed") return { status: "already_closed" };
+
+  const isOwner = row.discord_user_id === closerUserId;
+  if (!isStaff && !isOwner) return { status: "forbidden" };
+
+  await sb
+    .from("discord_tickets")
+    .update({ status: "closed", closed_at: new Date().toISOString(), closed_by: closerUserId })
+    .eq("id", ticketId);
+
+  if (row.thread_id) {
+    // Post the closing notice BEFORE locking/archiving (a locked thread rejects
+    // further posts), then lock + archive to preserve the conversation.
+    await sendChannelMessage(row.thread_id, {
+      content: `Ticket closed by <@${closerUserId}>. This thread is now locked and archived.`,
+    });
+    await archiveAndLockThread(row.thread_id);
+  }
+  return { status: "closed", threadId: row.thread_id };
+}
