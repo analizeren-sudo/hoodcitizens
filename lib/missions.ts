@@ -10,6 +10,7 @@ import { supabaseAdmin } from "./supabaseAdmin";
 import { getWalletState, getStakeDurations } from "./hcLedger";
 import { evaluateWalletGenesis } from "./genesis";
 import { getProfile } from "./profile";
+import { LINKS } from "./links";
 import {
   isMissionEligible,
   missionState,
@@ -31,6 +32,13 @@ export type MissionView = {
   category: string;
   sortOrder: number;
   progress: { current: number; target: number; unit: string } | null;
+  /**
+   * External action link for community/social missions (e.g. the X profile) —
+   * null for verifiable missions. Sourced from the shared LINKS constant; the
+   * client opens it in a new tab, then the user claims. NOT a verification.
+   */
+  externalUrl: string | null;
+  externalLabel: string | null;
 };
 
 type MissionRow = {
@@ -92,6 +100,10 @@ export async function listMissionsForWallet(walletInput: string): Promise<Missio
   return missions.map((m) => {
     const eligible = isMissionEligible(m.criteria, ctx);
     const isClaimed = claimed.has(m.key);
+    // Social/community missions send the user to the official X PROFILE HOMEPAGE
+    // (so they reach whatever post is currently latest), using the shared
+    // LINKS.xProfile constant — never a hardcoded/duplicated URL.
+    const isSocial = m.criteria.kind === "social_action";
     return {
       key: m.key,
       title: m.title,
@@ -104,6 +116,8 @@ export async function listMissionsForWallet(walletInput: string): Promise<Missio
       category: m.category,
       sortOrder: m.sort_order,
       progress: missionProgress(m.criteria, ctx),
+      externalUrl: isSocial ? LINKS.xProfile : null,
+      externalLabel: isSocial ? "Open X Profile" : null,
     };
   });
 }

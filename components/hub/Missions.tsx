@@ -6,8 +6,9 @@
  * staking). Missions are grouped by category with progress + clear statuses.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Lock, Check, AlertTriangle, Target } from "lucide-react";
+import { Loader2, Lock, Check, AlertTriangle, Target, ExternalLink } from "lucide-react";
 import { fetchMissions, claimMission, HubError, type MissionView } from "@/lib/hubClient";
+import { EXTERNAL_LINK_PROPS } from "@/lib/links";
 
 const RATE_LIMITED = "Too many requests. Please wait a moment and try again.";
 
@@ -163,6 +164,25 @@ function MissionCard({ mission, pending, onClaim }: { mission: MissionView; pend
       )}
 
       <div className="mt-4 flex-1" />
+
+      {/* Community/social action: open the official X profile in a new tab, do
+          the action, then claim. No X API verification — labelled as such so the
+          card never implies "X Verified". */}
+      {mission.externalUrl && mission.state !== "claimed" && (
+        <div className="mb-2">
+          <a
+            href={mission.externalUrl}
+            {...EXTERNAL_LINK_PROPS}
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-white/12 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition-colors hover:border-hood-green/50 hover:text-hood-green"
+          >
+            {mission.externalLabel ?? "Open Link"}
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+          <p className="mt-1.5 text-center text-[10px] leading-relaxed text-muted/80">
+            Community action · honor system — no X verification
+          </p>
+        </div>
+      )}
 
       {mission.state === "claimed" ? (
         <div className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-hood-green/30 bg-hood-green/[0.06] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-hood-green">

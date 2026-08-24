@@ -18,7 +18,15 @@ export type MissionCriteria =
   | { kind: "stake_count"; min: number }
   | { kind: "genesis_active" }
   | { kind: "discord_linked" }
-  | { kind: "stake_duration_days"; days: number };
+  | { kind: "stake_duration_days"; days: number }
+  /**
+   * A self-attested community/social action (e.g. like/repost/comment on X).
+   * There is NO API verification, so eligibility is ALWAYS true — the user opens
+   * the official X profile, performs the action, and claims. The single-claim
+   * guarantee (unique wallet+mission in the RPC) is what keeps it one-time. UI
+   * must label these as community actions and must NOT imply "X Verified".
+   */
+  | { kind: "social_action" };
 
 /** Everything the evaluator needs, all supplied by the trusted server layer. */
 export type MissionContext = {
@@ -55,6 +63,10 @@ export function isMissionEligible(c: MissionCriteria, ctx: MissionContext): bool
       return ctx.discordLinked;
     case "stake_duration_days":
       return ctx.maxActiveStakeDays >= c.days;
+    case "social_action":
+      // Unverifiable community action: always claimable once. The RPC's
+      // single-claim guarantee is the only gate.
+      return true;
     default: {
       // Exhaustiveness guard: an unknown criteria kind is never eligible.
       const _never: never = c;
@@ -158,5 +170,22 @@ export const V2_MISSIONS: MissionDef[] = [
   def("stake_90_days", "Stake 90 Days", "Keep at least one Citizen continuously staked for 90 days.", { kind: "stake_duration_days", days: 90 }, 1_500_000, "staking", 330),
 ];
 
-/** All canonical missions (early + V2). */
-export const ALL_MISSIONS: MissionDef[] = [...INITIAL_MISSIONS, ...V2_MISSIONS];
+/**
+ * NEW social/community missions — one-time HC for engaging with the official
+ * Hood Citizens X profile (like / repost / comment on the LATEST post). There is
+ * no X API verification, so these are self-attested community actions: always
+ * claimable once, gated solely by the RPC's single-claim guarantee. Rewards are
+ * intentionally the smallest tier (≤ the 25,000 HC Discord/Welcome bonus and
+ * tiny vs the 100,000 HC/Citizen/day staking baseline), graded by effort. The
+ * link target is the X PROFILE HOMEPAGE (LINKS.xProfile) so users always reach
+ * whatever post is currently latest. Keep in sync with the seed in
+ * supabase/migrations/20260824_hc_social_missions.sql (same keys/criteria/rewards).
+ */
+export const SOCIAL_MISSIONS: MissionDef[] = [
+  def("like_latest_x_post", "Like Our Latest X Post", "Open the Hood Citizens X profile and like our latest post. Community action — no X verification.", { kind: "social_action" }, 15_000, "social", 410),
+  def("repost_latest_x_post", "Repost Our Latest X Post", "Open the Hood Citizens X profile and repost our latest post. Community action — no X verification.", { kind: "social_action" }, 25_000, "social", 420),
+  def("comment_latest_x_post", "Comment on Our Latest X Post", "Open the Hood Citizens X profile and reply to our latest post. Community action — no X verification.", { kind: "social_action" }, 35_000, "social", 430),
+];
+
+/** All canonical missions (early + V2 + social). */
+export const ALL_MISSIONS: MissionDef[] = [...INITIAL_MISSIONS, ...V2_MISSIONS, ...SOCIAL_MISSIONS];

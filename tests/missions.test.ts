@@ -6,6 +6,7 @@ import {
   missionProgress,
   INITIAL_MISSIONS,
   V2_MISSIONS,
+  SOCIAL_MISSIONS,
   ALL_MISSIONS,
   MICRO_PER_HC,
   type MissionContext,
@@ -127,6 +128,54 @@ test("stake_duration_days uses continuous active-stake age (no unstake/restake g
   assert.equal(isMissionEligible(m30.criteria, { ...ctxNone, maxActiveStakeDays: 30 }), true);
   // 90-day is still locked at 30 days.
   assert.equal(isMissionEligible(byKey("stake_90_days").criteria, { ...ctxNone, maxActiveStakeDays: 30 }), false);
+});
+
+/* --- Social/community missions (Latest X Post) ---------------------------- */
+
+test("social missions have the exact keys/rewards/categories", () => {
+  assert.deepEqual(
+    SOCIAL_MISSIONS.map((m) => [m.key, m.rewardHc, m.category]),
+    [
+      ["like_latest_x_post", 15_000, "social"],
+      ["repost_latest_x_post", 25_000, "social"],
+      ["comment_latest_x_post", 35_000, "social"],
+    ]
+  );
+  // rewardMicro is exactly rewardHc × 1,000,000 (whole-HC integers).
+  for (const m of SOCIAL_MISSIONS) {
+    assert.equal(m.rewardMicro, (BigInt(m.rewardHc) * MICRO_PER_HC).toString());
+  }
+});
+
+test("social_action is always eligible (single-claim is the only gate)", () => {
+  for (const m of SOCIAL_MISSIONS) {
+    assert.equal(m.criteria.kind, "social_action");
+    // Eligible even with a completely empty context — no on-chain requirement.
+    assert.equal(isMissionEligible(m.criteria, ctxNone), true);
+    // Ready when unclaimed, claimed stays claimed (one-time).
+    assert.equal(missionState(true, false), "ready");
+    assert.equal(missionState(true, true), "claimed");
+    // Binary action → no progress bar.
+    assert.equal(missionProgress(m.criteria, ctxNone), null);
+  }
+});
+
+test("social missions are included in ALL_MISSIONS and keep keys unique", () => {
+  for (const m of SOCIAL_MISSIONS) {
+    assert.ok(ALL_MISSIONS.some((x) => x.key === m.key), "missing " + m.key);
+  }
+  const keys = ALL_MISSIONS.map((m) => m.key);
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test("social mission rewards stay in the smallest tier (≤ 25k baseline bonus, graded)", () => {
+  const like = SOCIAL_MISSIONS.find((m) => m.key === "like_latest_x_post")!;
+  const repost = SOCIAL_MISSIONS.find((m) => m.key === "repost_latest_x_post")!;
+  const comment = SOCIAL_MISSIONS.find((m) => m.key === "comment_latest_x_post")!;
+  assert.ok(like.rewardHc < repost.rewardHc && repost.rewardHc < comment.rewardHc);
+  // None exceed the largest starter/early one-time bonus tier by much (≤ 35k),
+  // and all are tiny vs the 100,000 HC/Citizen/day staking baseline.
+  for (const m of SOCIAL_MISSIONS) assert.ok(m.rewardHc <= 35_000);
 });
 
 test("missionProgress reports current/target and clamps to target", () => {

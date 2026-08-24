@@ -230,6 +230,9 @@ export type MissionView = {
   category: string;
   sortOrder: number;
   progress: { current: number; target: number; unit: string } | null;
+  /** External action link for community/social missions (null otherwise). */
+  externalUrl: string | null;
+  externalLabel: string | null;
 };
 
 /** Set the wallet's active title/frame ("" clears). */
