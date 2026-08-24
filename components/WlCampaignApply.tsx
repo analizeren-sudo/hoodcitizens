@@ -30,6 +30,12 @@ import {
   cleanHandle,
 } from "@/lib/wlCampaign";
 import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
+import {
+  formatHMS,
+  remainingMs,
+  serverAlignedNowMs,
+  serverClockOffsetMs,
+} from "@/lib/wlCountdown";
 
 type Toast = { type: "success" | "error"; msg: string } | null;
 
@@ -61,7 +67,14 @@ export default function WlCampaignApply({
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
-  const [open, setOpen] = useState<boolean | null>(null);
+  // Server-authoritative campaign state + 72h deadline. The countdown is aligned
+  // to the DB clock via an offset from server_now (never the raw browser clock).
+  const [settings, setSettings] = useState<{
+    open: boolean;
+    closesAtMs: number | null;
+  } | null>(null);
+  const [offsetMs, setOffsetMs] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   // Self-confirmed community actions (no HC, no X-API verification). All three
   // are required before the WL application can be submitted; the API re-enforces
   // this server-side (code "social_actions_required").
@@ -74,12 +87,30 @@ export default function WlCampaignApply({
   useEffect(() => {
     let active = true;
     fetchCampaignSettings().then((s) => {
-      if (active) setOpen(s.wl_campaign_open);
+      if (!active) return;
+      setOffsetMs(serverClockOffsetMs(s.serverNowMs, Date.now()));
+      setSettings({ open: s.open, closesAtMs: s.closesAtMs });
     });
     return () => {
       active = false;
     };
   }, []);
+
+  // Tick once per second while a deadline is active so the countdown ticks and
+  // the form auto-closes the moment it hits 00:00:00.
+  const ticking = settings?.open === true && settings.closesAtMs != null;
+  useEffect(() => {
+    if (!ticking) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [ticking]);
+
+  const serverNow = serverAlignedNowMs(nowMs, offsetMs);
+  const remain = settings ? remainingMs(settings.closesAtMs, serverNow) : 0;
+  // Effective open for the UI: server said open AND time remains. null = loading.
+  const open: boolean | null =
+    settings === null ? null : settings.open && remain > 0;
+  const setClosed = () => setSettings({ open: false, closesAtMs: null });
 
   const errors = useMemo(() => {
     const e: Record<string, string | null> = {};
@@ -145,7 +176,7 @@ export default function WlCampaignApply({
         });
         return;
       }
-      if (res.code === "campaign_closed") setOpen(false);
+      if (res.code === "campaign_closed") setClosed();
       setToast({ type: "error", msg: campaignMessage(res.code) });
     } catch {
       setToast({ type: "error", msg: campaignMessage("network_error") });
@@ -237,6 +268,18 @@ export default function WlCampaignApply({
               <ShieldCheck className="h-4 w-4 text-hood-green" />
               Applications are reviewed manually before selection.
             </p>
+            {open === true && settings?.closesAtMs != null && (
+              <p
+                aria-live="polite"
+                className="mx-auto mt-4 flex w-fit items-center justify-center gap-2 rounded-full border border-hood-green/40 bg-hood-green/[0.08] px-4 py-2 text-sm font-semibold text-hood-green shadow-[0_0_30px_-12px_rgba(200,255,0,0.6)]"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse-glow rounded-full bg-hood-green" />
+                Applications close in
+                <span className="font-mono tabular-nums tracking-[0.18em]">
+                  {formatHMS(remain)}
+                </span>
+              </p>
+            )}
           </div>
 
           {/* card */}

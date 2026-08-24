@@ -33,6 +33,13 @@ import {
   type CampaignStatusFilter,
   type CampaignSortKey,
 } from "@/lib/wlCampaign";
+import {
+  campaignPhase,
+  formatHMS,
+  remainingMs,
+  serverAlignedNowMs,
+  serverClockOffsetMs,
+} from "@/lib/wlCountdown";
 
 type Toast = { type: "success" | "error"; msg: string } | null;
 
@@ -52,6 +59,9 @@ const PAGE_SIZE = 25;
  */
 export default function WlCampaign() {
   const [open, setOpen] = useState<boolean | null>(null);
+  const [closesAtMs, setClosesAtMs] = useState<number | null>(null);
+  const [offsetMs, setOffsetMs] = useState(0); // server − client clock offset
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [savingOpen, setSavingOpen] = useState(false);
 
   const [stats, setStats] = useState<CampaignStats | null>(null);
@@ -92,7 +102,9 @@ export default function WlCampaign() {
 
   const loadMeta = useCallback(async () => {
     const s = await fetchCampaignSettings();
-    setOpen(s.wl_campaign_open);
+    setOffsetMs(serverClockOffsetMs(s.serverNowMs, Date.now()));
+    setOpen(s.open);
+    setClosesAtMs(s.closesAtMs);
     try {
       setStats(await fetchCampaignStats());
       setSources(await fetchCampaignSources());
@@ -132,20 +144,44 @@ export default function WlCampaign() {
     loadList();
   }, [loadList]);
 
+  // Tick once per second while a deadline is active so the remaining time and
+  // OPEN → EXPIRED transition update live.
+  const ticking = open === true && closesAtMs != null;
+  useEffect(() => {
+    if (!ticking) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [ticking]);
+
+  const serverNow = serverAlignedNowMs(nowMs, offsetMs);
+  const remain = remainingMs(closesAtMs, serverNow);
+  const phase =
+    open === null ? null : campaignPhase(open && remain > 0, closesAtMs, serverNow);
+  const closesAtLabel =
+    closesAtMs != null
+      ? new Date(closesAtMs).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      : null;
+
   async function toggleOpen() {
     if (savingOpen || open === null) return;
     const next = !open;
     setSavingOpen(true);
     const res = await setCampaignOpen(next);
-    setSavingOpen(false);
     if (!res.success) {
+      setSavingOpen(false);
       showToast("error", campaignMessage(res.code ?? "unknown_error"));
       return;
     }
-    setOpen(next);
+    // Re-fetch so the panel shows the authoritative deadline the DB just stamped
+    // (opening starts a fresh 72h window; closing clears it).
+    await loadMeta();
+    setSavingOpen(false);
     showToast(
       "success",
-      next ? "WL campaign is now OPEN." : "WL campaign is now CLOSED."
+      next ? "WL campaign is now OPEN — 72h countdown started." : "WL campaign is now CLOSED."
     );
   }
 
@@ -294,10 +330,20 @@ export default function WlCampaign() {
           <div className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5">
             <span
               className={`text-xs font-semibold ${
-                open ? "text-hood-green" : "text-muted"
+                phase === "open"
+                  ? "text-hood-green"
+                  : phase === "expired"
+                    ? "text-amber-300"
+                    : "text-muted"
               }`}
             >
-              {open === null ? "…" : open ? "OPEN" : "CLOSED"}
+              {phase === null
+                ? "…"
+                : phase === "open"
+                  ? "OPEN"
+                  : phase === "expired"
+                    ? "EXPIRED"
+                    : "CLOSED"}
             </span>
             <button
               type="button"
@@ -325,6 +371,32 @@ export default function WlCampaign() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* deadline status — server-authoritative 72h window */}
+      <div className="mb-5 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-sm">
+        {phase === "open" ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="font-semibold text-hood-green">
+              Applications open · closes automatically in{" "}
+              <span className="font-mono tabular-nums tracking-[0.14em]">
+                {formatHMS(remain)}
+              </span>
+            </span>
+            {closesAtLabel && (
+              <span className="text-muted">Deadline: {closesAtLabel}</span>
+            )}
+          </div>
+        ) : phase === "expired" ? (
+          <span className="font-medium text-amber-300">
+            Expired — the 72h window elapsed{closesAtLabel ? ` at ${closesAtLabel}` : ""}. New
+            applications are closed. Toggle open to start a fresh 72h window.
+          </span>
+        ) : (
+          <span className="text-muted">
+            Closed — applications are not accepted. Toggle open to start a fresh 72-hour window.
+          </span>
+        )}
       </div>
 
       {/* stats */}

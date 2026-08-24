@@ -45,7 +45,14 @@ export type CampaignApplication = {
   reviewed_by: string | null;
 };
 
-export type CampaignSettings = { wl_campaign_open: boolean };
+export type CampaignSettings = {
+  /** EFFECTIVE open: admin flag true AND a deadline is set AND now < deadline. */
+  open: boolean;
+  /** Authoritative 72h deadline as epoch ms, or null when none is active. */
+  closesAtMs: number | null;
+  /** Server (DB) clock at fetch time, epoch ms — used to derive a clock offset. */
+  serverNowMs: number;
+};
 
 /* -------------------------------------------------------------------------- */
 /*  Error-code → user-friendly message maps                                   */
@@ -81,12 +88,28 @@ export function campaignMessage(code: string | undefined | null): string {
 
 type RpcResult = { success: boolean; code?: string; [k: string]: unknown };
 
-/** Campaign open/closed state. Falls back to CLOSED on any error. */
+/** Campaign open/closed state + authoritative deadline. Falls back to CLOSED. */
 export async function fetchCampaignSettings(): Promise<CampaignSettings> {
-  if (!isSupabaseConfigured) return { wl_campaign_open: false };
+  const fallback = (): CampaignSettings => ({
+    open: false,
+    closesAtMs: null,
+    serverNowMs: Date.now(),
+  });
+  if (!isSupabaseConfigured) return fallback();
   const { data, error } = await supabase.rpc("get_wl_campaign_settings");
-  if (error || !data) return { wl_campaign_open: false };
-  return { wl_campaign_open: Boolean((data as CampaignSettings).wl_campaign_open) };
+  if (error || !data) return fallback();
+  const d = data as {
+    wl_campaign_open?: boolean;
+    wl_campaign_closes_at?: string | null;
+    server_now?: string | null;
+  };
+  const closes = d.wl_campaign_closes_at ? Date.parse(d.wl_campaign_closes_at) : NaN;
+  const now = d.server_now ? Date.parse(d.server_now) : NaN;
+  return {
+    open: Boolean(d.wl_campaign_open),
+    closesAtMs: Number.isFinite(closes) ? closes : null,
+    serverNowMs: Number.isFinite(now) ? now : Date.now(),
+  };
 }
 
 /**

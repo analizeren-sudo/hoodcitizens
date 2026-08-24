@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Menu, X } from "lucide-react";
 import { LINKS } from "@/lib/links";
 import { HEADER_ROUTES } from "@/lib/nav";
+import WlHeaderCta from "./WlHeaderCta";
 
 type NavItem = { label: string; href: string; external?: boolean };
 
@@ -15,30 +16,6 @@ const NAV_LINKS: NavItem[] = [
   ...HEADER_ROUTES.map((r) => ({ label: r.label, href: r.path })),
   { label: "X", href: LINKS.xProfile, external: true },
 ];
-
-/** Primary CTA — internal link to the WL application page. */
-function ApplyWlControl({
-  className = "",
-  full = false,
-  onClick,
-}: {
-  className?: string;
-  full?: boolean;
-  onClick?: () => void;
-}) {
-  return (
-    <Link
-      href={LINKS.apply}
-      onClick={onClick}
-      aria-label="Apply for the Hood Citizens whitelist"
-      className={`inline-flex items-center justify-center gap-2 rounded-full bg-hood-green px-6 py-2.5 text-sm font-semibold uppercase tracking-[0.14em] text-black transition-colors hover:bg-[#d6ff33] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60 ${
-        full ? "w-full" : ""
-      } ${className}`}
-    >
-      Apply for WL
-    </Link>
-  );
-}
 
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
@@ -130,7 +107,7 @@ export default function Navbar() {
                 </Link>
               );
             })}
-            <ApplyWlControl />
+            <WlHeaderCta />
           </div>
 
           <button
@@ -206,7 +183,7 @@ export default function Navbar() {
                 );
               })}
               <div className="mt-8">
-                <ApplyWlControl full onClick={() => setOpen(false)} />
+                <WlHeaderCta full onClick={() => setOpen(false)} />
               </div>
             </div>
           </motion.div>
