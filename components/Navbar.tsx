@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Menu, X } from "lucide-react";
-import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
+import { LINKS } from "@/lib/links";
 import { HEADER_ROUTES } from "@/lib/nav";
 
 type NavItem = { label: string; href: string; external?: boolean };
@@ -16,8 +16,8 @@ const NAV_LINKS: NavItem[] = [
   { label: "X", href: LINKS.xProfile, external: true },
 ];
 
-/** Primary CTA — sends visitors to the live collection on OpenSea. */
-function OpenSeaControl({
+/** Primary CTA — internal link to the WL application page. */
+function ApplyWlControl({
   className = "",
   full = false,
   onClick,
@@ -27,17 +27,16 @@ function OpenSeaControl({
   onClick?: () => void;
 }) {
   return (
-    <a
-      href={LINKS.opensea}
-      {...EXTERNAL_LINK_PROPS}
+    <Link
+      href={LINKS.apply}
       onClick={onClick}
-      aria-label="View Hood Citizens on OpenSea"
+      aria-label="Apply for the Hood Citizens whitelist"
       className={`inline-flex items-center justify-center gap-2 rounded-full bg-hood-green px-6 py-2.5 text-sm font-semibold uppercase tracking-[0.14em] text-black transition-colors hover:bg-[#d6ff33] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60 ${
         full ? "w-full" : ""
       } ${className}`}
     >
-      View on OpenSea
-    </a>
+      Apply for WL
+    </Link>
   );
 }
 
@@ -131,7 +130,7 @@ export default function Navbar() {
                 </Link>
               );
             })}
-            <OpenSeaControl />
+            <ApplyWlControl />
           </div>
 
           <button
@@ -207,7 +206,7 @@ export default function Navbar() {
                 );
               })}
               <div className="mt-8">
-                <OpenSeaControl full onClick={() => setOpen(false)} />
+                <ApplyWlControl full onClick={() => setOpen(false)} />
               </div>
             </div>
           </motion.div>
