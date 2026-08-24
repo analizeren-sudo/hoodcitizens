@@ -61,6 +61,8 @@ export const CAMPAIGN_ERROR_MESSAGES: Record<string, string> = {
   duplicate_x_username: "An application already exists for this X account.",
   duplicate_discord_username:
     "An application already exists for this Discord account.",
+  social_actions_required:
+    "Confirm you liked, reposted and commented on our latest X post first.",
   rate_limited: "Too many attempts. Please wait a moment and try again.",
   network_error: "Network problem. Please check your connection and try again.",
   unknown_error: "Something went wrong. Please try again.",
@@ -100,6 +102,11 @@ export async function submitCampaignApplication(input: {
   xUsername: string;
   discordUsername: string;
   source: string;
+  /** Self-confirmed community actions (no HC, no X-API verification). All three
+   *  must be true or the API rejects with code "social_actions_required". */
+  liked: boolean;
+  reposted: boolean;
+  commented: boolean;
 }): Promise<RpcResult> {
   try {
     const res = await fetch("/api/wl-campaign/apply", {
@@ -110,6 +117,9 @@ export async function submitCampaignApplication(input: {
         x_username: input.xUsername,
         discord_username: input.discordUsername,
         source: input.source,
+        liked: input.liked,
+        reposted: input.reposted,
+        commented: input.commented,
       }),
     });
     const data = (await res.json().catch(() => null)) as RpcResult | null;

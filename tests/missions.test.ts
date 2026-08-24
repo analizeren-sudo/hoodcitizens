@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   isMissionEligible,
   missionState,
   missionProgress,
+  evaluateRecurringClaim,
+  resolveMissionState,
   INITIAL_MISSIONS,
   V2_MISSIONS,
   SOCIAL_MISSIONS,
@@ -11,6 +14,9 @@ import {
   MICRO_PER_HC,
   type MissionContext,
 } from "../lib/missionsCriteria.ts";
+
+const DAY_MS = 86_400_000;
+const DAY_S = 86_400;
 import { combineTotalMicro } from "../lib/leaderboardRank.ts";
 
 const ctxNone: MissionContext = {
@@ -132,13 +138,13 @@ test("stake_duration_days uses continuous active-stake age (no unstake/restake g
 
 /* --- Social/community missions (Latest X Post) ---------------------------- */
 
-test("social missions have the exact keys/rewards/categories", () => {
+test("social missions have exact keys/rewards (5k/10k/15k) + 24h recurring", () => {
   assert.deepEqual(
-    SOCIAL_MISSIONS.map((m) => [m.key, m.rewardHc, m.category]),
+    SOCIAL_MISSIONS.map((m) => [m.key, m.rewardHc, m.category, m.recurringSeconds]),
     [
-      ["like_latest_x_post", 15_000, "social"],
-      ["repost_latest_x_post", 25_000, "social"],
-      ["comment_latest_x_post", 35_000, "social"],
+      ["like_latest_x_post", 5_000, "social", DAY_S],
+      ["repost_latest_x_post", 10_000, "social", DAY_S],
+      ["comment_latest_x_post", 15_000, "social", DAY_S],
     ]
   );
   // rewardMicro is exactly rewardHc × 1,000,000 (whole-HC integers).
@@ -147,16 +153,16 @@ test("social missions have the exact keys/rewards/categories", () => {
   }
 });
 
-test("social_action is always eligible (single-claim is the only gate)", () => {
+test("social mission rewards are graded like < repost < comment", () => {
+  const r = Object.fromEntries(SOCIAL_MISSIONS.map((m) => [m.key, m.rewardHc]));
+  assert.ok(r["like_latest_x_post"] < r["repost_latest_x_post"]);
+  assert.ok(r["repost_latest_x_post"] < r["comment_latest_x_post"]);
+});
+
+test("social_action is always eligible (recurring cooldown is the gate)", () => {
   for (const m of SOCIAL_MISSIONS) {
     assert.equal(m.criteria.kind, "social_action");
-    // Eligible even with a completely empty context — no on-chain requirement.
     assert.equal(isMissionEligible(m.criteria, ctxNone), true);
-    // Ready when unclaimed, claimed stays claimed (one-time).
-    assert.equal(missionState(true, false), "ready");
-    assert.equal(missionState(true, true), "claimed");
-    // Binary action → no progress bar.
-    assert.equal(missionProgress(m.criteria, ctxNone), null);
   }
 });
 
@@ -168,14 +174,144 @@ test("social missions are included in ALL_MISSIONS and keep keys unique", () => 
   assert.equal(new Set(keys).size, keys.length);
 });
 
-test("social mission rewards stay in the smallest tier (≤ 25k baseline bonus, graded)", () => {
-  const like = SOCIAL_MISSIONS.find((m) => m.key === "like_latest_x_post")!;
-  const repost = SOCIAL_MISSIONS.find((m) => m.key === "repost_latest_x_post")!;
-  const comment = SOCIAL_MISSIONS.find((m) => m.key === "comment_latest_x_post")!;
-  assert.ok(like.rewardHc < repost.rewardHc && repost.rewardHc < comment.rewardHc);
-  // None exceed the largest starter/early one-time bonus tier by much (≤ 35k),
-  // and all are tiny vs the 100,000 HC/Citizen/day staking baseline.
-  for (const m of SOCIAL_MISSIONS) assert.ok(m.rewardHc <= 35_000);
+/* --- Recurring claim behaviour (pure mirror of the SQL RPC) ---------------- */
+
+test("first recurring claim succeeds (never claimed) with next_claim_at = now + 24h", () => {
+  const now = 1_000_000_000_000;
+  const d = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: null, nowMs: now });
+  assert.equal(d.allowed, true);
+  assert.equal(d.nextClaimAtMs, now + DAY_MS);
+});
+
+test("second immediate claim fails (on cooldown) and returns lastClaim + 24h", () => {
+  const now = 1_000_000_000_000;
+  const d = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: now, nowMs: now });
+  assert.equal(d.allowed, false);
+  assert.equal(d.code, "on_cooldown");
+  assert.equal(d.nextClaimAtMs, now + DAY_MS);
+});
+
+test("claim succeeds again exactly 24h after the last claim, not a second earlier", () => {
+  const last = 1_000_000_000_000;
+  // 1 ms before the window closes → still on cooldown.
+  const before = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: last, nowMs: last + DAY_MS - 1 });
+  assert.equal(before.allowed, false);
+  // exactly at the boundary → claimable.
+  const at = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: last, nowMs: last + DAY_MS });
+  assert.equal(at.allowed, true);
+  assert.equal(at.nextClaimAtMs, last + DAY_MS + DAY_MS);
+});
+
+test("each social mission has an INDEPENDENT cooldown (like does not gate repost)", () => {
+  const now = 2_000_000_000_000;
+  // Like just claimed; Repost never claimed. Their decisions are independent.
+  const like = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: now, nowMs: now });
+  const repost = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: null, nowMs: now });
+  assert.equal(like.allowed, false); // on cooldown
+  assert.equal(repost.allowed, true); // still claimable
+});
+
+test("server/DB time is authoritative: the same lastClaim flips with the supplied now", () => {
+  const last = 5_000_000_000_000;
+  // Advancing only the authoritative nowMs (never a client field) flips the gate.
+  assert.equal(evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: last, nowMs: last + 1 }).allowed, false);
+  assert.equal(evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: last, nowMs: last + DAY_MS }).allowed, true);
+});
+
+test("concurrent double-claim cannot double-credit: once lastClaim is set, an immediate re-eval is on cooldown", () => {
+  // Models the SQL ON CONFLICT loser: after the winner writes claimed_at = now,
+  // the second concurrent claimer re-evaluates against that timestamp → cooldown.
+  const now = 7_000_000_000_000;
+  const afterWinnerWrote = evaluateRecurringClaim({ recurringSeconds: DAY_S, lastClaimAtMs: now, nowMs: now });
+  assert.equal(afterWinnerWrote.allowed, false);
+  assert.equal(afterWinnerWrote.code, "on_cooldown");
+});
+
+/* --- resolveMissionState: recurring never permanently "claimed" ------------ */
+
+test("resolveMissionState: recurring flips ready → cooldown → ready; one-time stays claimed", () => {
+  const now = 9_000_000_000_000;
+  // recurring, never claimed → ready
+  assert.deepEqual(
+    resolveMissionState({ eligible: true, recurringSeconds: DAY_S, lastClaimAtMs: null, nowMs: now }),
+    { state: "ready", nextClaimAtMs: null }
+  );
+  // recurring, just claimed → cooldown with a nextClaimAtMs
+  assert.deepEqual(
+    resolveMissionState({ eligible: true, recurringSeconds: DAY_S, lastClaimAtMs: now, nowMs: now }),
+    { state: "cooldown", nextClaimAtMs: now + DAY_MS }
+  );
+  // recurring, cooldown elapsed → back to ready (NOT permanently claimed)
+  assert.deepEqual(
+    resolveMissionState({ eligible: true, recurringSeconds: DAY_S, lastClaimAtMs: now - DAY_MS, nowMs: now }),
+    { state: "ready", nextClaimAtMs: null }
+  );
+  // one-time, claimed → permanently claimed
+  assert.deepEqual(
+    resolveMissionState({ eligible: true, recurringSeconds: null, lastClaimAtMs: now, nowMs: now }),
+    { state: "claimed", nextClaimAtMs: null }
+  );
+  // one-time, claimed but NO LONGER eligible → STILL claimed (precedence preserved).
+  assert.deepEqual(
+    resolveMissionState({ eligible: false, recurringSeconds: null, lastClaimAtMs: now, nowMs: now }),
+    { state: "claimed", nextClaimAtMs: null }
+  );
+});
+
+/* --- Migration guards (production-data safety) ----------------------------- */
+
+const recurringSql = readFileSync(
+  new URL("../supabase/migrations/20260824_hc_recurring_social_missions.sql", import.meta.url),
+  "utf8"
+);
+const firstSeedSql = readFileSync(
+  new URL("../supabase/migrations/20260824_hc_social_missions.sql", import.meta.url),
+  "utf8"
+);
+
+test("recurring migration is additive and never resets claims or points", () => {
+  // No destructive statements at all.
+  assert.equal(/delete\s+from/i.test(recurringSql), false);
+  assert.equal(/truncate/i.test(recurringSql), false);
+  assert.equal(/drop\s+table/i.test(recurringSql), false);
+  // Additive column + 24h cooldown + the three new reward amounts.
+  assert.ok(/add column if not exists recurring_seconds/i.test(recurringSql));
+  assert.ok(recurringSql.includes("86400"));
+  assert.ok(recurringSql.includes("5000000000")); // like 5k
+  assert.ok(recurringSql.includes("10000000000")); // repost 10k
+  assert.ok(recurringSql.includes("15000000000")); // comment 15k
+});
+
+test("recurring migration touches ONLY the three social mission keys", () => {
+  for (const k of ["like_latest_x_post", "repost_latest_x_post", "comment_latest_x_post"]) {
+    assert.ok(recurringSql.includes(k), "must mention " + k);
+  }
+  // It must not re-seed or alter any other mission key.
+  for (const other of ["welcome_to_the_hood", "holder", "collector", "discord_connected", "stake_7_days"]) {
+    assert.equal(recurringSql.includes(other), false, "must NOT touch " + other);
+  }
+});
+
+test("first social seed migration is left UNCHANGED (history not rewritten)", () => {
+  // Still the original one-time 15k/25k/35k rewards, no recurring column.
+  assert.ok(firstSeedSql.includes("15000000000"));
+  assert.ok(firstSeedSql.includes("25000000000"));
+  assert.ok(firstSeedSql.includes("35000000000"));
+  assert.equal(/recurring_seconds/i.test(firstSeedSql), false);
+});
+
+test("existing one-time missions remain one-time (recurringSeconds null)", () => {
+  for (const m of [...INITIAL_MISSIONS, ...V2_MISSIONS]) {
+    assert.equal(m.recurringSeconds, null, m.key + " must stay one-time");
+    // A one-time mission with a claim is permanently claimed.
+    assert.equal(
+      resolveMissionState({ eligible: true, recurringSeconds: null, lastClaimAtMs: 1, nowMs: 2 }).state,
+      "claimed"
+    );
+  }
+  // missionState (one-time helper) is unchanged.
+  assert.equal(missionState(true, true), "claimed");
+  assert.equal(missionState(true, false), "ready");
 });
 
 test("missionProgress reports current/target and clamps to target", () => {

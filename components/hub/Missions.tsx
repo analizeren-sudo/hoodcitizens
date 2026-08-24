@@ -27,6 +27,18 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  // Live clock so recurring-mission countdowns tick and auto-flip to claimable
+  // without a page refresh. Only runs while a mission is actually on cooldown.
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const hasCooldown = useMemo(
+    () => (missions ?? []).some((m) => m.state === "cooldown"),
+    [missions]
+  );
+  useEffect(() => {
+    if (!hasCooldown) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [hasCooldown]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,7 +67,9 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
       } catch (e) {
         if (e instanceof HubError && e.status === 429) setError(RATE_LIMITED);
         else if (e instanceof HubError && e.status === 409) {
-          setError("Already claimed.");
+          // Recurring cooldown or a double-click race — refresh to show the
+          // authoritative countdown instead of a misleading "already claimed".
+          setError(e.message === "on_cooldown" ? null : "Already claimed.");
           void load();
         } else if (e instanceof HubError && e.status === 403) {
           setError("You are no longer eligible for that mission.");
@@ -111,7 +125,7 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.24em] text-muted">{group.label}</h3>
               <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {group.items.map((m) => (
-                  <MissionCard key={m.key} mission={m} pending={pending === m.key} onClaim={() => claim(m.key)} />
+                  <MissionCard key={m.key} mission={m} nowMs={nowMs} pending={pending === m.key} onClaim={() => claim(m.key)} />
                 ))}
               </div>
             </section>
@@ -122,10 +136,38 @@ export default function Missions({ onClaimed }: { onClaimed?: () => void }) {
   );
 }
 
-function MissionCard({ mission, pending, onClaim }: { mission: MissionView; pending: boolean; onClaim: () => void }) {
+/** "23h 59m" / "12m 30s" / "45s" from a remaining-millisecond span. */
+function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function MissionCard({
+  mission,
+  nowMs,
+  pending,
+  onClaim,
+}: {
+  mission: MissionView;
+  nowMs: number;
+  pending: boolean;
+  onClaim: () => void;
+}) {
   const reward = mission.rewardHc.toLocaleString("en-US");
   const p = mission.progress;
   const pct = p && p.target > 0 ? Math.min(100, Math.round((p.current / p.target) * 100)) : 0;
+  // A recurring mission whose cooldown has elapsed flips to claimable purely from
+  // the ticking clock — no page refresh. The actual claim is still re-verified by
+  // the server (DB now()), so this can never grant an early reward.
+  const cooldownRemaining =
+    mission.state === "cooldown" && mission.nextClaimAtMs != null ? mission.nextClaimAtMs - nowMs : 0;
+  const onCooldown = mission.state === "cooldown" && cooldownRemaining > 0;
+  const showClaim = mission.state === "ready" || (mission.state === "cooldown" && cooldownRemaining <= 0);
   return (
     <div className={`card-hood flex flex-col p-5 transition-colors ${mission.state === "ready" ? "border-hood-green/40" : ""}`}>
       <div className="flex items-start justify-between gap-3">
@@ -179,7 +221,7 @@ function MissionCard({ mission, pending, onClaim }: { mission: MissionView; pend
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
           <p className="mt-1.5 text-center text-[10px] leading-relaxed text-muted/80">
-            Community action · honor system — no X verification
+            Interact with our latest post · self-confirmed community action, no X verification
           </p>
         </div>
       )}
@@ -188,15 +230,23 @@ function MissionCard({ mission, pending, onClaim }: { mission: MissionView; pend
         <div className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-hood-green/30 bg-hood-green/[0.06] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-hood-green">
           <Check className="h-3.5 w-3.5" /> Claimed
         </div>
-      ) : mission.state === "ready" ? (
+      ) : showClaim ? (
         <button
           onClick={onClaim}
           disabled={pending}
           className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full bg-hood-green px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-black transition-all hover:bg-[#d6ff33] disabled:opacity-50"
         >
           {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-          {pending ? "Claiming…" : "Claim"}
+          {pending ? "Claiming…" : mission.recurring ? "Claim Daily" : "Claim"}
         </button>
+      ) : onCooldown ? (
+        <div
+          className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-hood-green/25 bg-hood-green/[0.04] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-hood-green/80"
+          aria-live="polite"
+        >
+          <Check className="h-3.5 w-3.5" />
+          Available again in {formatCountdown(cooldownRemaining)}
+        </div>
       ) : (
         <div className="mt-2 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-full border border-white/12 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted">
           <Lock className="h-3.5 w-3.5" /> Locked

@@ -30,10 +30,26 @@ export async function POST(req: NextRequest) {
 
   const result = await claimMission(wallet, key);
   if (!result.ok) {
-    const status = result.code === "already_claimed" ? 409 : result.code === "not_eligible" ? 403 : 400;
-    return NextResponse.json({ error: result.code }, { status });
+    // on_cooldown / already_claimed → 409 (conflict); not_eligible → 403; else 400.
+    const status =
+      result.code === "already_claimed" || result.code === "on_cooldown"
+        ? 409
+        : result.code === "not_eligible"
+          ? 403
+          : 400;
+    // Refresh so the client can render the live cooldown countdown immediately.
+    const missions = await listMissionsForWallet(wallet).catch(() => undefined);
+    return NextResponse.json(
+      { error: result.code, nextClaimAt: result.nextClaimAt ?? null, missions },
+      { status }
+    );
   }
   // Return the refreshed mission list so the client updates without a reload.
   const missions = await listMissionsForWallet(wallet);
-  return NextResponse.json({ ok: true, rewardMicro: result.rewardMicro, missions });
+  return NextResponse.json({
+    ok: true,
+    rewardMicro: result.rewardMicro,
+    nextClaimAt: result.nextClaimAt,
+    missions,
+  });
 }

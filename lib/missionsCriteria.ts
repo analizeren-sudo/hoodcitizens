@@ -97,12 +97,75 @@ export function missionProgress(
   }
 }
 
-export type MissionState = "locked" | "ready" | "claimed";
+export type MissionState = "locked" | "ready" | "claimed" | "cooldown";
 
-/** Pure UI/logic state for a mission given server eligibility + claim status. */
+/** Pure UI/logic state for a NON-recurring mission given eligibility + claim status. */
 export function missionState(eligible: boolean, claimed: boolean): MissionState {
   if (claimed) return "claimed";
   return eligible ? "ready" : "locked";
+}
+
+/**
+ * PURE mirror of the recurring-claim rule enforced atomically in the SQL RPC
+ * (hc_claim_mission, supabase/migrations/20260824_hc_recurring_social_missions.sql).
+ * A recurring mission is claimable when it has never been claimed OR when a full
+ * cooldown window has elapsed since the last successful claim. The DATABASE time
+ * is the authority at claim time — this function takes the authoritative `nowMs`
+ * (server/DB supplied, never a client field) so the decision can be unit-tested
+ * and reused for UI. `nextClaimAtMs` is when the mission next becomes claimable:
+ *   - allowed  → nowMs + window   (matches the RPC's now() + interval)
+ *   - cooldown → lastClaim + window (matches the RPC's stored claimed_at + interval)
+ */
+export type RecurringClaimDecision =
+  | { allowed: true; nextClaimAtMs: number }
+  | { allowed: false; code: "on_cooldown"; nextClaimAtMs: number };
+
+export function evaluateRecurringClaim(input: {
+  recurringSeconds: number;
+  lastClaimAtMs: number | null;
+  nowMs: number;
+}): RecurringClaimDecision {
+  const { recurringSeconds, lastClaimAtMs, nowMs } = input;
+  const windowMs = recurringSeconds * 1000;
+  if (lastClaimAtMs == null) {
+    return { allowed: true, nextClaimAtMs: nowMs + windowMs };
+  }
+  const readyAtMs = lastClaimAtMs + windowMs;
+  if (nowMs >= readyAtMs) {
+    return { allowed: true, nextClaimAtMs: nowMs + windowMs };
+  }
+  return { allowed: false, code: "on_cooldown", nextClaimAtMs: readyAtMs };
+}
+
+/**
+ * PURE UI state for a mission row, covering one-time AND recurring missions.
+ * Recurring missions are NEVER permanently "claimed": once a cooldown elapses
+ * they return to "ready". `recurringSeconds` null/≤0 ⇒ classic one-time.
+ */
+export function resolveMissionState(input: {
+  eligible: boolean;
+  recurringSeconds: number | null;
+  lastClaimAtMs: number | null;
+  nowMs: number;
+}): { state: MissionState; nextClaimAtMs: number | null } {
+  const { eligible, recurringSeconds, lastClaimAtMs, nowMs } = input;
+  const recurring = recurringSeconds != null && recurringSeconds > 0;
+
+  if (!recurring) {
+    // One-time (unchanged semantics): a claim is PERMANENT and takes precedence
+    // over current eligibility — a claimed mission stays "claimed" even if the
+    // wallet is no longer eligible (e.g. it sold the NFT after claiming).
+    if (lastClaimAtMs != null) return { state: "claimed", nextClaimAtMs: null };
+    return { state: eligible ? "ready" : "locked", nextClaimAtMs: null };
+  }
+
+  // Recurring: never permanently "claimed". Eligibility still gates (social
+  // actions are always eligible, but this stays correct for any future kind).
+  if (!eligible) return { state: "locked", nextClaimAtMs: null };
+  const d = evaluateRecurringClaim({ recurringSeconds, lastClaimAtMs, nowMs });
+  return d.allowed
+    ? { state: "ready", nextClaimAtMs: null }
+    : { state: "cooldown", nextClaimAtMs: d.nextClaimAtMs };
 }
 
 /** Mission grouping shown in the UI. `early` = the original V1 missions. */
@@ -118,6 +181,12 @@ export type MissionDef = {
   rewardMicro: string;
   category: MissionCategory;
   sortOrder: number;
+  /**
+   * Cooldown in seconds for a RECURRING mission (e.g. 86400 = every 24h). null
+   * ⇒ classic one-time mission. Keep in sync with the hc_missions.recurring_seconds
+   * column set by the migration.
+   */
+  recurringSeconds: number | null;
 };
 
 function def(
@@ -127,7 +196,8 @@ function def(
   criteria: MissionCriteria,
   rewardHc: number,
   category: MissionCategory,
-  sortOrder: number
+  sortOrder: number,
+  recurringSeconds: number | null = null
 ): MissionDef {
   return {
     key,
@@ -138,6 +208,7 @@ function def(
     rewardMicro: (BigInt(rewardHc) * MICRO_PER_HC).toString(),
     category,
     sortOrder,
+    recurringSeconds,
   };
 }
 
@@ -171,20 +242,21 @@ export const V2_MISSIONS: MissionDef[] = [
 ];
 
 /**
- * NEW social/community missions — one-time HC for engaging with the official
+ * NEW social/community missions — RECURRING HC for engaging with the official
  * Hood Citizens X profile (like / repost / comment on the LATEST post). There is
- * no X API verification, so these are self-attested community actions: always
- * claimable once, gated solely by the RPC's single-claim guarantee. Rewards are
- * intentionally the smallest tier (≤ the 25,000 HC Discord/Welcome bonus and
- * tiny vs the 100,000 HC/Citizen/day staking baseline), graded by effort. The
- * link target is the X PROFILE HOMEPAGE (LINKS.xProfile) so users always reach
- * whatever post is currently latest. Keep in sync with the seed in
- * supabase/migrations/20260824_hc_social_missions.sql (same keys/criteria/rewards).
+ * no X API verification, so these are self-attested community actions. Each is
+ * claimable once per rolling 24h (recurringSeconds = 86400) with an INDEPENDENT
+ * per-mission cooldown, gated atomically by the RPC. Rewards are the smallest
+ * tier, graded by effort, and tiny vs the 100,000 HC/Citizen/day staking
+ * baseline. The link target is the X PROFILE HOMEPAGE (LINKS.xProfile) so users
+ * always reach whatever post is currently latest. Keep in sync with the seed in
+ * supabase/migrations/20260824_hc_recurring_social_missions.sql (same keys/rewards/cooldown).
  */
+const DAY_SECONDS = 86_400;
 export const SOCIAL_MISSIONS: MissionDef[] = [
-  def("like_latest_x_post", "Like Our Latest X Post", "Open the Hood Citizens X profile and like our latest post. Community action — no X verification.", { kind: "social_action" }, 15_000, "social", 410),
-  def("repost_latest_x_post", "Repost Our Latest X Post", "Open the Hood Citizens X profile and repost our latest post. Community action — no X verification.", { kind: "social_action" }, 25_000, "social", 420),
-  def("comment_latest_x_post", "Comment on Our Latest X Post", "Open the Hood Citizens X profile and reply to our latest post. Community action — no X verification.", { kind: "social_action" }, 35_000, "social", 430),
+  def("like_latest_x_post", "Like Our Latest X Post", "Open the Hood Citizens X profile and like our latest post. Self-confirmed community action — claim every 24h.", { kind: "social_action" }, 5_000, "social", 410, DAY_SECONDS),
+  def("repost_latest_x_post", "Repost Our Latest X Post", "Open the Hood Citizens X profile and repost our latest post. Self-confirmed community action — claim every 24h.", { kind: "social_action" }, 10_000, "social", 420, DAY_SECONDS),
+  def("comment_latest_x_post", "Comment on Our Latest X Post", "Open the Hood Citizens X profile and reply to our latest post. Self-confirmed community action — claim every 24h.", { kind: "social_action" }, 15_000, "social", 430, DAY_SECONDS),
 ];
 
 /** All canonical missions (early + V2 + social). */

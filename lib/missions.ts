@@ -13,8 +13,8 @@ import { getProfile } from "./profile";
 import { LINKS } from "./links";
 import {
   isMissionEligible,
-  missionState,
   missionProgress,
+  resolveMissionState,
   type MissionContext,
   type MissionCriteria,
   type MissionState,
@@ -39,6 +39,10 @@ export type MissionView = {
    */
   externalUrl: string | null;
   externalLabel: string | null;
+  /** True for recurring missions (claimable again after a cooldown). */
+  recurring: boolean;
+  /** When a recurring mission next becomes claimable (ms epoch); null otherwise. */
+  nextClaimAtMs: number | null;
 };
 
 type MissionRow = {
@@ -51,6 +55,7 @@ type MissionRow = {
   active: boolean;
   category: string;
   sort_order: number;
+  recurring_seconds: number | null;
 };
 
 async function loadContext(wallet: string): Promise<MissionContext> {
@@ -73,33 +78,45 @@ async function loadContext(wallet: string): Promise<MissionContext> {
 async function activeMissions(): Promise<MissionRow[]> {
   const { data, error } = await supabaseAdmin()
     .from("hc_missions")
-    .select("id, key, title, description, criteria, reward_micro, active, category, sort_order")
+    .select("id, key, title, description, criteria, reward_micro, active, category, sort_order, recurring_seconds")
     .eq("active", true)
     .order("sort_order", { ascending: true });
   if (error) throw new Error("missions_read_failed");
   return (data ?? []) as MissionRow[];
 }
 
-async function claimedKeys(wallet: string): Promise<Set<string>> {
+/** Per-wallet map of mission key → last successful claim time (ms epoch). */
+async function claimTimes(wallet: string): Promise<Map<string, number>> {
   const { data } = await supabaseAdmin()
     .from("hc_mission_claims")
-    .select("mission_id, hc_missions!inner(key)")
+    .select("claimed_at, hc_missions!inner(key)")
     .eq("wallet", wallet);
-  const set = new Set<string>();
-  for (const r of (data ?? []) as { hc_missions: { key: string } | { key: string }[] }[]) {
+  const map = new Map<string, number>();
+  for (const r of (data ?? []) as { claimed_at: string; hc_missions: { key: string } | { key: string }[] }[]) {
     const m = Array.isArray(r.hc_missions) ? r.hc_missions[0] : r.hc_missions;
-    if (m?.key) set.add(m.key);
+    if (m?.key && r.claimed_at) map.set(m.key, new Date(r.claimed_at).getTime());
   }
-  return set;
+  return map;
 }
 
-/** All active missions with per-wallet eligibility + claim state. */
+/** All active missions with per-wallet eligibility + claim/cooldown state. */
 export async function listMissionsForWallet(walletInput: string): Promise<MissionView[]> {
   const wallet = getAddress(walletInput).toLowerCase();
-  const [missions, claimed, ctx] = await Promise.all([activeMissions(), claimedKeys(wallet), loadContext(wallet)]);
+  const [missions, claims, ctx] = await Promise.all([activeMissions(), claimTimes(wallet), loadContext(wallet)]);
+  const nowMs = Date.now();
   return missions.map((m) => {
     const eligible = isMissionEligible(m.criteria, ctx);
-    const isClaimed = claimed.has(m.key);
+    const lastClaimAtMs = claims.get(m.key) ?? null;
+    const recurringSeconds = m.recurring_seconds ?? null;
+    const recurring = recurringSeconds != null && recurringSeconds > 0;
+    // resolveMissionState mirrors the SQL RPC: recurring missions return to
+    // "ready" after their cooldown and are NEVER permanently "claimed".
+    const { state, nextClaimAtMs } = resolveMissionState({
+      eligible,
+      recurringSeconds,
+      lastClaimAtMs,
+      nowMs,
+    });
     // Social/community missions send the user to the official X PROFILE HOMEPAGE
     // (so they reach whatever post is currently latest), using the shared
     // LINKS.xProfile constant — never a hardcoded/duplicated URL.
@@ -110,26 +127,30 @@ export async function listMissionsForWallet(walletInput: string): Promise<Missio
       description: m.description,
       rewardMicro: m.reward_micro,
       rewardHc: Math.floor(Number(BigInt(m.reward_micro) / 1_000_000n)),
-      state: missionState(eligible, isClaimed),
+      state,
       eligible,
-      claimed: isClaimed,
+      claimed: !recurring && lastClaimAtMs != null,
       category: m.category,
       sortOrder: m.sort_order,
-      progress: missionProgress(m.criteria, ctx),
+      progress: recurring ? null : missionProgress(m.criteria, ctx),
       externalUrl: isSocial ? LINKS.xProfile : null,
       externalLabel: isSocial ? "Open X Profile" : null,
+      recurring,
+      nextClaimAtMs,
     };
   });
 }
 
 export type ClaimResult =
-  | { ok: true; missionKey: string; rewardMicro: string }
-  | { ok: false; code: string };
+  | { ok: true; missionKey: string; rewardMicro: string; nextClaimAt: string | null }
+  | { ok: false; code: string; nextClaimAt?: string | null };
 
 /**
  * Claim a mission. Re-verifies eligibility server-side, then commits the claim +
- * point adjustment atomically via the RPC (which also prevents double-claims and
- * ignores any client-supplied amount).
+ * point adjustment atomically via the RPC. The RPC is the sole authority for the
+ * 24h recurring cooldown (using DATABASE now()) and for single-claim / no
+ * double-credit — it ignores any client-supplied amount or timestamp. On
+ * cooldown it returns code "on_cooldown" plus the authoritative next_claim_at.
  */
 export async function claimMission(walletInput: string, missionKey: string): Promise<ClaimResult> {
   const wallet = getAddress(walletInput).toLowerCase();
@@ -145,15 +166,17 @@ export async function claimMission(walletInput: string, missionKey: string): Pro
   const ctx = await loadContext(wallet);
   if (!isMissionEligible(mission.criteria, ctx)) return { ok: false, code: "not_eligible" };
 
+  // p_now is retained for signature compatibility only — the RPC uses DB now()
+  // as the authority for the cooldown window and stored claim timestamp.
   const { data, error } = await supabaseAdmin().rpc("hc_claim_mission", {
     p_wallet: wallet,
     p_mission_key: missionKey,
     p_now: new Date().toISOString(),
   });
   if (error) return { ok: false, code: "claim_failed" };
-  const res = data as { success: boolean; code?: string; reward_micro?: string };
-  if (!res?.success) return { ok: false, code: res?.code ?? "claim_failed" };
-  return { ok: true, missionKey, rewardMicro: res.reward_micro ?? "0" };
+  const res = data as { success: boolean; code?: string; reward_micro?: string; next_claim_at?: string | null };
+  if (!res?.success) return { ok: false, code: res?.code ?? "claim_failed", nextClaimAt: res?.next_claim_at ?? null };
+  return { ok: true, missionKey, rewardMicro: res.reward_micro ?? "0", nextClaimAt: res.next_claim_at ?? null };
 }
 
 /** Admin monitoring aggregates. */

@@ -224,7 +224,7 @@ export type MissionView = {
   description: string;
   rewardMicro: string;
   rewardHc: number;
-  state: "locked" | "ready" | "claimed";
+  state: "locked" | "ready" | "claimed" | "cooldown";
   eligible: boolean;
   claimed: boolean;
   category: string;
@@ -233,6 +233,10 @@ export type MissionView = {
   /** External action link for community/social missions (null otherwise). */
   externalUrl: string | null;
   externalLabel: string | null;
+  /** True for recurring missions (claimable again after a cooldown). */
+  recurring: boolean;
+  /** When a recurring mission next becomes claimable (ms epoch); null otherwise. */
+  nextClaimAtMs: number | null;
 };
 
 /** Set the wallet's active title/frame ("" clears). */
@@ -328,8 +332,13 @@ export async function fetchMissions(): Promise<MissionView[]> {
   return body.missions;
 }
 
-export async function claimMission(key: string): Promise<{ rewardMicro: string; missions: MissionView[] }> {
-  return postJson<{ rewardMicro: string; missions: MissionView[] }>("/api/hub/missions/claim", { key });
+export async function claimMission(
+  key: string
+): Promise<{ rewardMicro: string; nextClaimAt: string | null; missions: MissionView[] }> {
+  return postJson<{ rewardMicro: string; nextClaimAt: string | null; missions: MissionView[] }>(
+    "/api/hub/missions/claim",
+    { key }
+  );
 }
 
 export type LeaderboardEntry = {

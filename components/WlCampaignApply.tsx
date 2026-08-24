@@ -12,6 +12,10 @@ import {
   AlertCircle,
   Loader2,
   ShieldCheck,
+  ExternalLink,
+  Heart,
+  Repeat2,
+  MessageCircle,
   X as XIcon,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -25,9 +29,18 @@ import {
   isValidDiscord,
   cleanHandle,
 } from "@/lib/wlCampaign";
-import { LINKS } from "@/lib/links";
+import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
 
 type Toast = { type: "success" | "error"; msg: string } | null;
+
+type ConfirmKey = "liked" | "reposted" | "commented";
+
+/** The three required self-confirmations, in order. */
+const CONFIRM_ITEMS: { key: ConfirmKey; label: string; icon: typeof Heart }[] = [
+  { key: "liked", label: "I liked the latest post", icon: Heart },
+  { key: "reposted", label: "I reposted the latest post", icon: Repeat2 },
+  { key: "commented", label: "I commented on the latest post", icon: MessageCircle },
+];
 
 /**
  * Public WL application form for the NEW campaign (the "next chapter"). Collects
@@ -49,6 +62,14 @@ export default function WlCampaignApply({
   const [submitted, setSubmitted] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
   const [open, setOpen] = useState<boolean | null>(null);
+  // Self-confirmed community actions (no HC, no X-API verification). All three
+  // are required before the WL application can be submitted; the API re-enforces
+  // this server-side (code "social_actions_required").
+  const [confirms, setConfirms] = useState({
+    liked: false,
+    reposted: false,
+    commented: false,
+  });
 
   useEffect(() => {
     let active = true;
@@ -75,7 +96,12 @@ export default function WlCampaignApply({
   }, [form]);
 
   const allValid = !errors.wallet && !errors.handle && !errors.discord;
-  const canSubmit = open === true && allValid && !submitting && !submitted;
+  const allConfirmed = confirms.liked && confirms.reposted && confirms.commented;
+  const canSubmit =
+    open === true && allValid && allConfirmed && !submitting && !submitted;
+
+  const toggleConfirm = (k: keyof typeof confirms) =>
+    setConfirms((c) => ({ ...c, [k]: !c[k] }));
 
   const setField = (k: keyof typeof form, v: string) =>
     setForm((f) => ({ ...f, [k]: v }));
@@ -93,6 +119,10 @@ export default function WlCampaignApply({
       setTouched({ wallet: true, handle: true, discord: true });
       return;
     }
+    if (!allConfirmed) {
+      setToast({ type: "error", msg: campaignMessage("social_actions_required") });
+      return;
+    }
 
     setSubmitting(true);
     setToast(null);
@@ -102,6 +132,9 @@ export default function WlCampaignApply({
         xUsername: cleanHandle(form.handle),
         discordUsername: cleanHandle(form.discord),
         source,
+        liked: confirms.liked,
+        reposted: confirms.reposted,
+        commented: confirms.commented,
       });
 
       if (res.success) {
@@ -123,9 +156,24 @@ export default function WlCampaignApply({
 
   return (
     <main className="relative min-h-screen">
-      {/* ambient neon glow */}
-      <div className="pointer-events-none fixed inset-0 z-0">
-        <div className="absolute left-1/2 top-0 h-[36rem] w-[36rem] -translate-x-1/2 rounded-full bg-hood-green/[0.06] blur-[140px]" />
+      {/* ambient neon atmosphere — layered green glow + faint grid, all static
+          and GPU-cheap (no continuous animation). */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div className="absolute left-1/2 top-[-6rem] h-[42rem] w-[42rem] -translate-x-1/2 rounded-full bg-hood-green/[0.10] blur-[150px]" />
+        <div className="absolute -left-24 top-1/3 h-[26rem] w-[26rem] rounded-full bg-hood-green/[0.05] blur-[130px]" />
+        <div className="absolute -right-24 bottom-0 h-[28rem] w-[28rem] rounded-full bg-hood-green/[0.05] blur-[130px]" />
+        <div
+          className="absolute inset-0 opacity-[0.04]"
+          style={{
+            backgroundImage:
+              "linear-gradient(rgba(200,255,0,0.6) 1px, transparent 1px), linear-gradient(90deg, rgba(200,255,0,0.6) 1px, transparent 1px)",
+            backgroundSize: "64px 64px",
+            maskImage:
+              "radial-gradient(ellipse at 50% 0%, black 0%, transparent 70%)",
+            WebkitMaskImage:
+              "radial-gradient(ellipse at 50% 0%, black 0%, transparent 70%)",
+          }}
+        />
       </div>
 
       {/* minimal top bar (links home) */}
@@ -158,6 +206,20 @@ export default function WlCampaignApply({
         <div className="mx-auto max-w-xl">
           {/* header copy */}
           <div className="text-center">
+            {/* prominent, clean logo with a soft neon ring (existing asset) */}
+            <div className="mb-6 flex justify-center">
+              <div className="group relative">
+                <div className="absolute inset-0 -z-10 rounded-full bg-hood-green/25 blur-2xl transition-opacity duration-300 group-hover:opacity-90" />
+                <Image
+                  src="/images/logo.png"
+                  alt="Hood Citizens"
+                  width={96}
+                  height={96}
+                  priority
+                  className="h-20 w-20 rounded-full border border-hood-green/60 object-cover shadow-glow transition-transform duration-300 group-hover:scale-[1.03] sm:h-24 sm:w-24"
+                />
+              </div>
+            </div>
             <span className="eyebrow justify-center">
               <span className="h-1.5 w-1.5 rounded-full bg-hood-green" />
               The Next Chapter
@@ -245,6 +307,50 @@ export default function WlCampaignApply({
                     Referred by <span className="font-semibold">{source}</span>
                   </p>
                 )}
+
+                {/* ---- Required community actions (self-confirmed) ---- */}
+                <div className="rounded-2xl border border-hood-green/40 bg-hood-green/[0.06] p-4 shadow-[0_0_30px_-12px_rgba(200,255,0,0.5)] sm:p-5">
+                  <div className="flex items-center gap-2">
+                    <span className="h-1.5 w-1.5 rounded-full bg-hood-green" />
+                    <h2 className="font-display text-sm font-bold uppercase tracking-[0.18em] text-hood-green">
+                      Complete Before Applying
+                    </h2>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-white/80">
+                    Open the official Hood Citizens X profile and, on our{" "}
+                    <span className="font-semibold text-white">latest post</span>,
+                    do all three actions below — then tick each box to confirm.
+                  </p>
+
+                  <a
+                    href={LINKS.xProfile}
+                    {...EXTERNAL_LINK_PROPS}
+                    className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-hood-green/50 bg-hood-green/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-hood-green transition-all hover:bg-hood-green/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+                  >
+                    <Twitter className="h-4 w-4" />
+                    Open X Profile
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+
+                  <div className="mt-4 space-y-2.5">
+                    {CONFIRM_ITEMS.map((item) => (
+                      <ConfirmCheckbox
+                        key={item.key}
+                        id={`wl-confirm-${item.key}`}
+                        icon={item.icon}
+                        label={item.label}
+                        checked={confirms[item.key]}
+                        onChange={() => toggleConfirm(item.key)}
+                      />
+                    ))}
+                  </div>
+
+                  <p className="mt-3 text-[10px] leading-relaxed text-muted/80">
+                    Self-confirmed community actions — not verified through the X
+                    API. These award no HC Points; HC Points are claimed separately
+                    in the Citizens Hub.
+                  </p>
+                </div>
 
                 {open === false && (
                   <p
@@ -334,6 +440,57 @@ export default function WlCampaignApply({
         )}
       </AnimatePresence>
     </main>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  ConfirmCheckbox                                                            */
+/* -------------------------------------------------------------------------- */
+
+function ConfirmCheckbox({
+  id,
+  label,
+  icon: Icon,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  icon: typeof Heart;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition-all ${
+        checked
+          ? "border-hood-green/50 bg-hood-green/[0.10] text-white"
+          : "border-white/10 bg-white/[0.02] text-muted hover:border-hood-green/30 hover:text-white"
+      }`}
+    >
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        onChange={onChange}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden="true"
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-hood-green/60 ${
+          checked
+            ? "border-hood-green bg-hood-green text-black"
+            : "border-white/25 bg-transparent text-transparent"
+        }`}
+      >
+        <Check className="h-3.5 w-3.5" strokeWidth={3} />
+      </span>
+      <Icon
+        className={`h-4 w-4 shrink-0 ${checked ? "text-hood-green" : "text-muted"}`}
+      />
+      <span className="font-medium">{label}</span>
+    </label>
   );
 }
 

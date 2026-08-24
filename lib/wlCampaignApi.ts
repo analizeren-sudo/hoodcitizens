@@ -133,8 +133,18 @@ export async function handleWlApply(
   }
   const body = parsed as Record<string, unknown>;
 
-  // 7. Whitelist ONLY the four accepted inputs. The RPC is the validation and
-  //    normalization authority; source is additionally sanitized here.
+  // 7. Require the three SELF-CONFIRMED community actions (like / repost /
+  //    comment on the latest X post), each exactly boolean true. These award NO
+  //    HC and are NOT verified through any X API — they are an honor-system gate
+  //    on the WL form. Rejected BEFORE the submit RPC is ever called, so a
+  //    tampered client that skips the checkboxes cannot apply.
+  if (body.liked !== true || body.reposted !== true || body.commented !== true) {
+    return { status: 200, body: { success: false, code: "social_actions_required" } };
+  }
+
+  // 8. Whitelist ONLY the four accepted inputs. The RPC is the validation and
+  //    normalization authority; source is additionally sanitized here. The three
+  //    confirmations are used only as a gate above and are NEVER forwarded/stored.
   const args: WlApplyRpcArgs = {
     p_evm_wallet: asStr(body.evm_wallet),
     p_x_username: asStr(body.x_username),
@@ -142,7 +152,7 @@ export async function handleWlApply(
     p_source: sanitizeSource(asStr(body.source)),
   };
 
-  // 8. Call the protected RPC server-side; sanitize every failure mode.
+  // 9. Call the protected RPC server-side; sanitize every failure mode.
   let data: unknown;
   let error: unknown;
   try {

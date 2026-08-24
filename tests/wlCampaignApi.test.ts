@@ -19,12 +19,22 @@ import {
 
 const JSON_CT = "application/json";
 
-/** Build a request whose body is a JSON.stringify of `payload`. */
+/**
+ * Build a request whose body is JSON.stringify(payload). For object payloads the
+ * three self-confirmed community actions default to true (so the pre-RPC social
+ * gate passes) unless the payload overrides them or opts.withConfirms is false.
+ */
 function jsonReq(
   payload: unknown,
-  over: Partial<WlApplyRequest> = {}
+  over: Partial<WlApplyRequest> = {},
+  opts: { withConfirms?: boolean } = {}
 ): { req: WlApplyRequest; reads: { count: number } } {
-  const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const withConfirms = opts.withConfirms !== false;
+  const merged =
+    withConfirms && payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { liked: true, reposted: true, commented: true, ...(payload as Record<string, unknown>) }
+      : payload;
+  const raw = typeof merged === "string" ? merged : JSON.stringify(merged);
   const reads = { count: 0 };
   const req: WlApplyRequest = {
     contentType: JSON_CT,
@@ -98,8 +108,64 @@ test("only whitelisted fields are forwarded; extras (e.g. status) are dropped", 
   const call = rpcCalls[0] as Record<string, unknown>;
   assert.equal("status" in call, false);
   assert.equal("id" in call, false);
+  // The self-confirmation booleans gate the request but are NEVER forwarded.
+  assert.equal("liked" in call, false);
+  assert.equal("reposted" in call, false);
+  assert.equal("commented" in call, false);
   // source is sanitized to a safe slug server-side.
   assert.equal(call.p_source, "mycollab");
+});
+
+/* ---- WL social-action confirmation gate ---------------------------------- */
+test("missing all confirmations → social_actions_required, RPC never called", async () => {
+  const { req } = jsonReq(
+    { evm_wallet: "0x" + "a".repeat(40), x_username: "hood", discord_username: "hoodcitizen" },
+    {},
+    { withConfirms: false }
+  );
+  const { d, rpcCalls } = deps();
+  const res = await handleWlApply(req, d);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { success: false, code: "social_actions_required" });
+  assert.equal(rpcCalls.length, 0, "RPC must not run when confirmations are missing");
+});
+
+test("any single confirmation false → social_actions_required, RPC never called", async () => {
+  for (const missing of ["liked", "reposted", "commented"] as const) {
+    const { req } = jsonReq({
+      evm_wallet: "0x" + "a".repeat(40),
+      [missing]: false,
+    });
+    const { d, rpcCalls } = deps();
+    const res = await handleWlApply(req, d);
+    assert.equal(res.status, 200, `${missing} false → 200`);
+    assert.equal(res.body.code, "social_actions_required", `${missing} false → gated`);
+    assert.equal(rpcCalls.length, 0, `${missing} false → RPC not called`);
+  }
+});
+
+test("a non-boolean 'true' string does NOT satisfy the gate (exactly true required)", async () => {
+  const { req } = jsonReq({ evm_wallet: "0x" + "a".repeat(40), liked: "true" });
+  const { d, rpcCalls } = deps();
+  const res = await handleWlApply(req, d);
+  assert.equal(res.body.code, "social_actions_required");
+  assert.equal(rpcCalls.length, 0);
+});
+
+test("all three confirmations true → reaches RPC and submits", async () => {
+  const { req } = jsonReq({
+    evm_wallet: "0x" + "a".repeat(40),
+    x_username: "hood",
+    discord_username: "hoodcitizen",
+    liked: true,
+    reposted: true,
+    commented: true,
+  });
+  const { d, rpcCalls } = deps();
+  const res = await handleWlApply(req, d);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(rpcCalls.length, 1, "RPC runs when all three are exactly true");
 });
 
 // ---- rate limiting --------------------------------------------------------
@@ -263,6 +329,14 @@ test("client wrapper posts to the API route, not the submit RPC", () => {
     false,
     "browser code must not call the submit RPC directly"
   );
+});
+
+// ---- static guard: apply page uses the existing logo asset ----------------
+test("apply page uses the existing repository logo asset (no generated replacement)", () => {
+  const src = readFileSync(new URL("../components/WlCampaignApply.tsx", import.meta.url), "utf8");
+  assert.equal(src.includes("/images/logo.png"), true, "must reference the existing logo path");
+  const logo = readFileSync(new URL("../public/images/logo.png", import.meta.url));
+  assert.ok(logo.length > 0, "public/images/logo.png must exist and be non-empty");
 });
 
 // ---- static guard: migration revokes the RPC from anon/authenticated ------
