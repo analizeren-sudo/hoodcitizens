@@ -237,6 +237,31 @@ export async function reconcileAllGenesis(): Promise<{ processed: number; active
   return { processed, active };
 }
 
+/**
+ * The currently-eligible Genesis wallets for the GTD FREE MINT allowlist.
+ *
+ * These are the persisted `hc_genesis_members` rows with `currently_active =
+ * true`: original minters of >= 1 token in the frozen 489 cohort who, at the
+ * last authoritative reconcile, still held a cohort token. This reads ONLY the
+ * authoritative membership state — it never reclassifies a mere buyer as a
+ * minter (the members table only ever contains original minters), never mutates
+ * Genesis data, and is completely separate from the WL campaign applications.
+ * Returned lowercase and de-duplicated (wallet is the PK), sorted for a stable
+ * export.
+ */
+export async function activeGenesisWallets(): Promise<string[]> {
+  const { data } = await supabaseAdmin()
+    .from("hc_genesis_members")
+    .select("wallet")
+    .eq("currently_active", true)
+    .order("wallet", { ascending: true });
+  const seen = new Set<string>();
+  for (const r of (data ?? []) as { wallet: string }[]) {
+    if (r.wallet) seen.add(r.wallet.toLowerCase());
+  }
+  return [...seen].sort();
+}
+
 /** Aggregate counts for admin monitoring. */
 export async function genesisCounts(): Promise<{
   frozenTokens: number;

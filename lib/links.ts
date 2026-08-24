@@ -47,6 +47,8 @@ export const LINKS = {
   hoodmap: "/hoodmap",
   hoodmapVision: "/hoodmap/vision",
   registration: "/gtd-wl",
+  // NEW WL campaign application (kept out of the public header nav until launch).
+  apply: "/apply",
   walletChecker: "/wallet-checker",
   faq: "/faq",
   mint: "#mint",

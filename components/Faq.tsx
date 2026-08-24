@@ -44,6 +44,10 @@ const FAQS: Faq[] = [
     a: "Hood Citizens is built on Robinhood Chain.",
   },
   {
+    q: "When does the collection reveal?",
+    a: "The Hood reveals when all 3,333 Citizens find a home. The full collection reveal unlocks once every Citizen is minted.",
+  },
+  {
     q: "What is the Hoodmap?",
     a: (
       <>

@@ -42,6 +42,7 @@ import { StatusBadge, CopyButton } from "@/components/admin/ui";
 import ApplicationModal from "@/components/admin/ApplicationModal";
 import SiteControls from "@/components/admin/SiteControls";
 import EcosystemMonitor from "@/components/admin/EcosystemMonitor";
+import WlCampaign from "@/components/admin/WlCampaign";
 
 type Auth = "loading" | "unauthorized" | "ready";
 type Toast = { type: "success" | "error"; msg: string } | null;
@@ -390,6 +391,11 @@ function Dashboard({
         {/* Hood Citizens post-mint ecosystem monitoring (Genesis / Leaderboard / Missions / Profiles) */}
         <EcosystemMonitor />
 
+        {/* NEW WL campaign — separate table, separate open/closed flag. The
+            GTD panel below (stat cards, site controls, list) is unchanged. */}
+        <WlCampaign />
+
+        {/* GTD WL — original campaign (historical data, untouched) */}
         {/* stat cards */}
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {statCards.map((c) => (

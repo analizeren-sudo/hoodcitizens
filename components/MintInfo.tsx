@@ -1,6 +1,6 @@
 "use client";
 
-import { Globe, Wallet, Boxes, Store, ExternalLink } from "lucide-react";
+import { Globe, Wallet, Boxes, Store, ExternalLink, Lock } from "lucide-react";
 import { motion } from "framer-motion";
 import RevealHeading from "./ui/RevealHeading";
 import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
@@ -71,6 +71,25 @@ export default function MintInfo() {
               <p className="mt-4 max-w-md text-sm leading-relaxed text-muted/80">
                 3,333 Citizens form the founding population of the ecosystem.
               </p>
+
+              {/* Subtle locked-reveal state — the full collection art unlocks
+                  only when every Citizen is minted. */}
+              <div className="mt-6 max-w-md rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-hood-green">
+                    <Lock className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="font-display text-sm font-semibold uppercase tracking-widest text-white">
+                    Reveal Locked
+                  </span>
+                </div>
+                <p className="mt-2 text-sm text-muted">
+                  The Hood reveals when all 3,333 Citizens find a home.
+                </p>
+                <p className="mt-1 text-xs font-medium uppercase tracking-widest text-muted/70">
+                  Unlocks at 3,333 / 3,333 Citizens
+                </p>
+              </div>
             </motion.div>
 
             {/* right content block — reveals from the right, staggered rows */}
