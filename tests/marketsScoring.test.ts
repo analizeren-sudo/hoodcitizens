@@ -14,7 +14,9 @@ import {
   compareMarketEntries,
   rankMarketEntries,
   poolView,
+  pickClosestSnapshot,
   type RankableEntry,
+  type PriceHistoryPoint,
 } from "../lib/marketsScoring.ts";
 import { ENTRY_FEE_MICRO } from "../lib/marketsConfig.ts";
 
@@ -163,4 +165,38 @@ test("rankMarketEntries assigns dense 1-based ranks and does not mutate input", 
   assert.deepEqual(ranked.map((r) => r.entryId), ["b", "c", "a"]);
   assert.deepEqual(ranked.map((r) => r.rank), [1, 2, 3]);
   assert.equal(rows[0].entryId, "a"); // original order untouched
+});
+
+/* --------------------------- 24h change selection ------------------------- */
+
+const HOUR = 3_600_000;
+const now = 1_000_000_000_000;
+const p = (hoursAgo: number, priceRaw: string): PriceHistoryPoint => ({ atMs: now - hoursAgo * HOUR, priceRaw });
+
+test("missing history returns null (UI shows —, never manufactured)", () => {
+  assert.equal(pickClosestSnapshot([], now - 24 * HOUR, 6 * HOUR), null);
+});
+
+test("a point near 24h ago within tolerance is selected", () => {
+  const hist = [p(1, "100"), p(24, "90"), p(30, "80")];
+  const got = pickClosestSnapshot(hist, now - 24 * HOUR, 6 * HOUR);
+  assert.equal(got?.priceRaw, "90"); // exactly 24h ago is the closest to target
+});
+
+test("only-recent history (no ~24h point) returns null", () => {
+  // Newest points are 1h and 3h old — 21h+ from the 24h target, beyond ±6h.
+  const hist = [p(1, "100"), p(3, "99")];
+  assert.equal(pickClosestSnapshot(hist, now - 24 * HOUR, 6 * HOUR), null);
+});
+
+test("closest wins even when both sides are within tolerance", () => {
+  const hist = [p(20, "70"), p(26, "60")]; // 4h and 2h from target
+  const got = pickClosestSnapshot(hist, now - 24 * HOUR, 6 * HOUR);
+  assert.equal(got?.priceRaw, "60"); // 26h ago (2h off) beats 20h ago (4h off)
+});
+
+test("exact-tie deltas are broken deterministically by the earlier timestamp", () => {
+  const hist = [p(22, "50"), p(26, "40")]; // both exactly 2h from target
+  const got = pickClosestSnapshot(hist, now - 24 * HOUR, 6 * HOUR);
+  assert.equal(got?.priceRaw, "40"); // earlier (26h ago) wins
 });

@@ -6,15 +6,21 @@
  * the token's Total Return Value (docs.chain.link/data-feeds/tokenized-equity-feeds/robinhood).
  *
  * VERIFICATION NOTE (verified on-chain 2026-08-29 against RPC chainId 4663):
- *   • ERC-20 stock TOKEN addresses: each `symbol()` matches the ticker and
- *     `decimals()` returned 18. USDG cross-checks against the official docs
- *     stablecoin address (0x5fc5…d168, decimals 6), validating the source set.
+ *   • ERC-20 stock TOKEN addresses: sourced from the official Robinhood asset
+ *     API (https://api.robinhood.com/rhj/assets → deployments[] where
+ *     chainId === 4663), then verified on-chain — each `symbol()` matches the
+ *     ticker and `decimals()` returned 18. The original 7 also cross-check
+ *     exactly against that official API; USDG cross-checks the official docs
+ *     stablecoin address (0x5fc5…d168, decimals 6).
  *   • CHAINLINK FEED proxies: resolved from Chainlink's official reference data
  *     directory for Robinhood (feeds-robinhood-mainnet.json) and verified live —
  *     each proxy's `decimals()` returned 8, `description()` returned
- *     "…<TICKER> / USD", and `latestRoundData()` returned a positive answer.
- *     (Feeds are `us_equities_24/5`, so prices legitimately freeze outside market
- *     hours; see the freshness policy in lib/marketsPrices.ts.)
+ *     "…<TICKER> / USD", `latestRoundData()` returned a positive answer with
+ *     answeredInRound ≥ roundId. (Feeds are `us_equities_24/5`, so prices
+ *     legitimately freeze outside market hours; see lib/marketsPrices.ts.)
+ *   • AMD/PLTR/ORCL added 2026-08-29 (same verification). AVGO/NFLX/CRM were
+ *     requested but SKIPPED — no official Chainlink Robinhood equity feed exists
+ *     for them (CRM has a token but no feed), so they cannot be scored.
  *
  * Runtime resolution order (lib/marketsPrices.ts): env override MARKETS_FEED_<T>
  * → optional on-chain MARKETS_PRICE_REGISTRY → the verified `feedAddress` here.
@@ -48,12 +54,15 @@ export const MARKET_ASSETS: Record<string, MarketAsset> = {
   AMZN:  { ticker: "AMZN",  name: "Amazon",         tokenAddress: "0x12f190a9F9d7D37a250758b26824B97CE941bF54", decimals: 18, feedAddress: "0xD5a1508ceD74c084eBf3cBe853e2C968fB2a651C" },
   AAPL:  { ticker: "AAPL",  name: "Apple",          tokenAddress: "0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9", decimals: 18, feedAddress: "0x6B22A786bAa607d76728168703a39Ea9C99f2cD0" },
   TSLA:  { ticker: "TSLA",  name: "Tesla",          tokenAddress: "0x322F0929c4625eD5bAd873c95208D54E1c003b2d", decimals: 18, feedAddress: "0x4A1166a659A55625345e9515b32adECea5547C38" },
+  AMD:   { ticker: "AMD",   name: "AMD",            tokenAddress: "0x86923f96303D656E4aa86D9d42D1e57ad2023fdC", decimals: 18, feedAddress: "0x943A29E7ae51A4798823ca9eEd2ed533B2A22C72" },
+  PLTR:  { ticker: "PLTR",  name: "Palantir",       tokenAddress: "0x894E1EC2D74FFE5AEF8Dc8A9e84686acCB964F2A", decimals: 18, feedAddress: "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c" },
+  ORCL:  { ticker: "ORCL",  name: "Oracle",         tokenAddress: "0xb0992820E760d836549ba69BC7598b4af75dEE03", decimals: 18, feedAddress: "0x0e6a64a2B58A6693a531E6c555f3A5d042eEA844" },
 };
 
 /**
- * AI WEEK eligible tickers — a small, clean set of major AI-adjacent equities,
- * all with verified token contracts above. (AMD / PLTR / AVGO are intentionally
- * omitted: their token contracts were not in the verified set at build time.)
+ * AI WEEK eligible tickers — major AI-adjacent equities, all with verified token
+ * contracts AND verified Chainlink feeds above. AVGO/NFLX/CRM were requested but
+ * excluded (no official Chainlink Robinhood feed).
  */
 export const AI_WEEK_TICKERS: readonly string[] = [
   "NVDA",
@@ -63,6 +72,9 @@ export const AI_WEEK_TICKERS: readonly string[] = [
   "AMZN",
   "AAPL",
   "TSLA",
+  "AMD",
+  "PLTR",
+  "ORCL",
 ] as const;
 
 /** Look up a verified asset by ticker (case-insensitive), or null. */

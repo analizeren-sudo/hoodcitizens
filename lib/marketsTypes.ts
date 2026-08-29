@@ -16,19 +16,36 @@ export type MarketPhase =
   | "cancelled" // below min participants
   | "refunded"; // cancelled + refunds applied
 
-/** One asset card in the grid. */
-export type MarketAssetCard = {
+/** Feed availability status for one asset. */
+export type QuoteStatus = "LIVE" | "STALE" | "UNAVAILABLE";
+
+/**
+ * A verified live quote for one asset (server-computed). All prices come from the
+ * on-chain Chainlink feed; 24h change from server-recorded history; start price +
+ * performance from the immutable official start snapshot. Any value that cannot be
+ * verified is null → the UI shows "—" (never a manufactured value).
+ */
+export type AssetQuote = {
   ticker: string;
-  name: string;
-  /** Live price formatted for display (e.g. "182.34"), or null when unavailable. */
+  /** Current verified price formatted for display (e.g. "182.34"), or null. */
   priceDisplay: string | null;
-  /** Change since the official start snapshot, in %, or null when not yet started/unavailable. */
-  changePct: number | null;
-  /** True when a verified, fresh feed produced this price. */
+  /** 24h % change vs the closest server snapshot ~24h ago; null → "—". */
+  change24hPct: number | null;
+  /** Official start-snapshot price (after the competition begins), else null. */
+  startPriceDisplay: string | null;
+  /** Performance since the official start snapshot (after start), else null. */
+  sinceStartPct: number | null;
+  /** True when a verified feed produced this price. */
   available: boolean;
-  /** True when the price is present but flagged stale. */
+  /** True when the price is present but older than the soft threshold. */
   stale: boolean;
+  status: QuoteStatus;
+  /** Feed updatedAt (ms) for the UTC "last updated" display, or null. */
+  updatedAtMs: number | null;
 };
+
+/** One asset card in the selection grid. */
+export type MarketAssetCard = AssetQuote & { name: string };
 
 export type CompetitionView = {
   slug: string;
@@ -49,7 +66,12 @@ export type CompetitionView = {
   assets: MarketAssetCard[];
   /** True only after registration closes — selections stay hidden before then. */
   showPortfolios: boolean;
+  /** Most recent feed update across eligible assets (ms) for the status line. */
+  pricesUpdatedAtMs: number | null;
 };
+
+/** One asset inside a portfolio, with its live quote. */
+export type PortfolioAssetQuote = AssetQuote & { isConviction: boolean };
 
 export type LeaderboardRow = {
   rank: number;
@@ -63,6 +85,8 @@ export type LeaderboardRow = {
   /** Projected (live) or final (finalized) reward in micro-HC; "0" outside Top-10. */
   rewardMicro: string;
   isYou: boolean;
+  /** Per-asset breakdown (revealed only after registration closes). */
+  breakdown: PortfolioAssetQuote[];
 };
 
 export type LeaderboardView = {
@@ -75,7 +99,7 @@ export type LeaderboardView = {
   participants: number;
 };
 
-export type MyPortfolioAsset = { ticker: string; isConviction: boolean };
+export type MyPortfolioAsset = PortfolioAssetQuote;
 
 export type MyPortfolio = {
   competitionSlug: string;
@@ -89,6 +113,8 @@ export type MyPortfolio = {
   rank: number | null;
   scorePct: number | null;
   rewardMicro: string;
+  /** Most recent feed update across the portfolio's assets (ms), or null. */
+  pricesUpdatedAtMs: number | null;
 };
 
 /** Server-authoritative access/launch state for the Markets product. */

@@ -19,7 +19,9 @@ import {
   rankMarketEntries,
   distributePrizeMicro,
   poolView,
+  pickClosestSnapshot,
   type RankableEntry,
+  type PriceHistoryPoint,
 } from "./marketsScoring";
 import { MARKETS_LAUNCH_AT_MS, AI_WEEK } from "./marketsConfig";
 import type {
@@ -29,7 +31,13 @@ import type {
   LeaderboardView,
   LeaderboardRow,
   MyPortfolio,
+  AssetQuote,
+  PortfolioAssetQuote,
 } from "./marketsTypes";
+
+/** How close a history point must be to the 24h target to count (±6h). */
+const CHANGE_24H_TOLERANCE_MS = 6 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const CONTRACT = HC_CONTRACT.toLowerCase();
 const RATE = MICRO_PER_DAY_PER_NFT.toString();
@@ -236,33 +244,126 @@ function projectedRewards(pool: import("./marketsScoring").PoolView, comp: Compe
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Asset cards (live prices)                                                   */
+/*  Live quotes: current price, 24h change, official start + since-start.       */
 /* -------------------------------------------------------------------------- */
-async function buildAssetCards(comp: CompetitionRow): Promise<MarketAssetCard[]> {
+
+/** Server-recorded price history for one asset (newest first), as pure points. */
+async function get24hHistory(competitionId: string, ticker: string): Promise<PriceHistoryPoint[]> {
+  const { data } = await supabaseAdmin()
+    .from("hc_market_price_history")
+    .select("price_raw, feed_updated_at")
+    .eq("competition_id", competitionId)
+    .eq("ticker", ticker)
+    .order("feed_updated_at", { ascending: false })
+    .limit(600);
+  return ((data ?? []) as { price_raw: string; feed_updated_at: string }[]).map((r) => ({
+    atMs: new Date(r.feed_updated_at).getTime(),
+    priceRaw: r.price_raw,
+  }));
+}
+
+/** % change of the current price vs the closest recorded price ~24h ago, or null. */
+async function change24hPct(
+  competitionId: string,
+  ticker: string,
+  currentRaw: string,
+  nowMs: number
+): Promise<number | null> {
+  const history = await get24hHistory(competitionId, ticker);
+  const past = pickClosestSnapshot(history, nowMs - DAY_MS, CHANGE_24H_TOLERANCE_MS);
+  if (!past) return null; // insufficient history → "—" (never manufactured)
+  return scaledToPercent(assetReturnScaled(BigInt(past.priceRaw), BigInt(currentRaw)));
+}
+
+type AssetMarket = { quotes: Map<string, AssetQuote>; pricesUpdatedAtMs: number | null };
+
+/**
+ * Build a verified live quote for every eligible asset of a competition:
+ * current price + LIVE/STALE status + last-updated, the 24h change (from
+ * server-recorded history), and — once the competition has an official start
+ * snapshot — the start price and performance since start (final snapshot for a
+ * finalized competition, else the live price). All server-derived; unverifiable
+ * values are null so the UI renders "—".
+ */
+async function buildAssetMarket(comp: CompetitionRow, nowMs: number): Promise<AssetMarket> {
   const assets = await getAssets(comp.id);
-  const starts = await getSnapshots(comp.id, "start");
-  const cards = await Promise.all(
-    assets.map(async (a): Promise<MarketAssetCard> => {
+  const [starts, finals] = await Promise.all([getSnapshots(comp.id, "start"), getSnapshots(comp.id, "final")]);
+  const useFinal = comp.status === "finalized";
+  let maxUpdated: number | null = null;
+
+  const entries = await Promise.all(
+    assets.map(async (a): Promise<[string, AssetQuote]> => {
       const read = await readPrice(a.ticker, a.feed_address ?? undefined);
-      if (!read.ok) {
-        return { ticker: a.ticker, name: a.name, priceDisplay: null, changePct: null, available: false, stale: read.code === "stale" };
-      }
       const start = starts.get(a.ticker);
-      const changePct =
-        start != null
-          ? scaledToPercent(assetReturnScaled(BigInt(start.price_raw), BigInt(read.priceRaw)))
-          : null;
-      return {
-        ticker: a.ticker,
-        name: a.name,
-        priceDisplay: formatPrice(read.priceRaw, read.decimals),
-        changePct,
-        available: true,
-        stale: read.stale,
-      };
+      const startPriceDisplay = start ? formatPrice(start.price_raw, start.decimals) : null;
+
+      if (!read.ok) {
+        return [
+          a.ticker,
+          {
+            ticker: a.ticker,
+            priceDisplay: null,
+            change24hPct: null,
+            startPriceDisplay,
+            sinceStartPct: null,
+            available: false,
+            stale: read.code === "stale",
+            status: "UNAVAILABLE",
+            updatedAtMs: null,
+          },
+        ];
+      }
+
+      if (maxUpdated == null || read.updatedAtMs > maxUpdated) maxUpdated = read.updatedAtMs;
+
+      // Performance since the official start: final snapshot for a finalized
+      // competition (the frozen result), else the current live price.
+      let sinceStartPct: number | null = null;
+      if (start) {
+        const endRaw = useFinal ? finals.get(a.ticker)?.price_raw ?? read.priceRaw : read.priceRaw;
+        sinceStartPct = scaledToPercent(assetReturnScaled(BigInt(start.price_raw), BigInt(endRaw)));
+      }
+
+      const change = await change24hPct(comp.id, a.ticker, read.priceRaw, nowMs);
+
+      return [
+        a.ticker,
+        {
+          ticker: a.ticker,
+          priceDisplay: formatPrice(read.priceRaw, read.decimals),
+          change24hPct: change,
+          startPriceDisplay,
+          sinceStartPct,
+          available: true,
+          stale: read.stale,
+          status: read.stale ? "STALE" : "LIVE",
+          updatedAtMs: read.updatedAtMs,
+        },
+      ];
     })
   );
-  return cards;
+
+  return { quotes: new Map(entries), pricesUpdatedAtMs: maxUpdated };
+}
+
+async function buildAssetCards(market: AssetMarket, comp: CompetitionRow): Promise<MarketAssetCard[]> {
+  const assets = await getAssets(comp.id);
+  return assets.map((a) => {
+    const q = market.quotes.get(a.ticker);
+    const base: AssetQuote =
+      q ?? {
+        ticker: a.ticker,
+        priceDisplay: null,
+        change24hPct: null,
+        startPriceDisplay: null,
+        sinceStartPct: null,
+        available: false,
+        stale: false,
+        status: "UNAVAILABLE",
+        updatedAtMs: null,
+      };
+    return { ...base, name: a.name };
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -271,6 +372,7 @@ async function buildAssetCards(comp: CompetitionRow): Promise<MarketAssetCard[]>
 export async function buildCompetitionView(comp: CompetitionRow, nowMs: number): Promise<CompetitionView> {
   const phase = phaseOf(comp, nowMs);
   const pool = await poolFor(comp);
+  const market = await buildAssetMarket(comp, nowMs);
   const rewardsFinal = ["confirmed", "live", "finalizing", "finalized"].includes(comp.status);
   const showPortfolios = ["live", "finalizing", "finalized"].includes(comp.status);
   return {
@@ -287,8 +389,25 @@ export async function buildCompetitionView(comp: CompetitionRow, nowMs: number):
     pool,
     projectedRewardsMicro: projectedRewards(pool, comp),
     rewardsFinal,
-    assets: await buildAssetCards(comp),
+    assets: await buildAssetCards(market, comp),
     showPortfolios,
+    pricesUpdatedAtMs: market.pricesUpdatedAtMs,
+  };
+}
+
+/** A neutral placeholder quote when an asset has no verified live price. */
+function emptyQuote(ticker: string, isConviction: boolean): PortfolioAssetQuote {
+  return {
+    ticker,
+    isConviction,
+    priceDisplay: null,
+    change24hPct: null,
+    startPriceDisplay: null,
+    sinceStartPct: null,
+    available: false,
+    stale: false,
+    status: "UNAVAILABLE",
+    updatedAtMs: null,
   };
 }
 
@@ -405,15 +524,29 @@ export async function getLeaderboardView(
   const names = await xUsernames(ranked.map((r) => r.wallet));
   const viewer = viewerWallet ? viewerWallet.toLowerCase() : null;
 
-  const toRow = (r: RankedPortfolio): LeaderboardRow => ({
-    rank: r.rank,
-    citizen: citizenLabel(r.wallet, names.get(r.wallet) ?? null),
-    scorePct: scaledToPercent(r.scoreScaled),
-    portfolioReturnPct: scaledToPercent(r.portfolioReturnScaled),
-    convictionTicker: r.convictionTicker,
-    rewardMicro: r.rank <= 10 ? rewards[r.rank - 1] ?? "0" : "0",
-    isYou: viewer != null && r.wallet === viewer,
-  });
+  // Per-asset quotes (shared across rows) + each portfolio's picks for breakdown.
+  const [market, picksByPortfolio] = await Promise.all([
+    buildAssetMarket(comp, Date.now()),
+    getPortfolioAssets(ranked.map((r) => r.entryId)),
+  ]);
+
+  const toRow = (r: RankedPortfolio): LeaderboardRow => {
+    const picks = picksByPortfolio.get(r.entryId) ?? [];
+    const breakdown: PortfolioAssetQuote[] = picks.map((x) => {
+      const q = market.quotes.get(x.ticker);
+      return q ? { ...q, isConviction: x.isConviction } : emptyQuote(x.ticker, x.isConviction);
+    });
+    return {
+      rank: r.rank,
+      citizen: citizenLabel(r.wallet, names.get(r.wallet) ?? null),
+      scorePct: scaledToPercent(r.scoreScaled),
+      portfolioReturnPct: scaledToPercent(r.portfolioReturnScaled),
+      convictionTicker: r.convictionTicker,
+      rewardMicro: r.rank <= 10 ? rewards[r.rank - 1] ?? "0" : "0",
+      isYou: viewer != null && r.wallet === viewer,
+      breakdown,
+    };
+  };
 
   const rows = ranked.slice(0, limit).map(toRow);
   const youRanked = viewer ? ranked.find((r) => r.wallet === viewer) ?? null : null;
@@ -466,17 +599,25 @@ export async function getMyPortfolio(comp: CompetitionRow, walletInput: string):
     }
   }
 
+  // Attach the verified live quote to each pick (price, 24h change, start, perf).
+  const market = await buildAssetMarket(comp, Date.now());
+  const assets: PortfolioAssetQuote[] = picks.map((x) => {
+    const q = market.quotes.get(x.ticker);
+    return q ? { ...q, isConviction: x.isConviction } : emptyQuote(x.ticker, x.isConviction);
+  });
+
   return {
     competitionSlug: comp.slug,
     status: p.status,
     isAdminTest: p.is_admin_test,
     lockedAtMs: toMs(p.locked_at),
-    assets: picks.map((x) => ({ ticker: x.ticker, isConviction: x.isConviction })),
+    assets,
     convictionTicker: p.conviction_ticker,
     entryFeeMicro: p.entry_fee_micro,
     rank,
     scorePct,
     rewardMicro: p.reward_micro ?? "0",
+    pricesUpdatedAtMs: market.pricesUpdatedAtMs,
   };
 }
 
@@ -599,6 +740,57 @@ async function snapshotFinal(comp: CompetitionRow, nowIso: string): Promise<void
   }
 }
 
+/**
+ * Append current verified prices to the price-history table (for the 24h change).
+ * IDEMPOTENT: the unique (competition_id, ticker, feed_updated_at) key means a
+ * re-run with the same Chainlink round inserts nothing. Stale/unavailable feeds
+ * are logged and skipped — one bad feed never aborts the whole update. Returns a
+ * summary of what was recorded/rejected.
+ */
+async function snapshotPeriodic(comp: CompetitionRow, nowIso: string): Promise<{ recorded: number; rejected: string[] }> {
+  const assets = await getAssets(comp.id);
+  const rows: {
+    competition_id: string;
+    ticker: string;
+    price_raw: string;
+    decimals: number;
+    feed_address: string;
+    feed_updated_at: string;
+    captured_at: string;
+  }[] = [];
+  const rejected: string[] = [];
+
+  for (const a of assets) {
+    if (a.excluded) continue;
+    const read = await readPrice(a.ticker, a.feed_address ?? undefined);
+    if (!read.ok) {
+      rejected.push(`${a.ticker}:${read.code}`);
+      continue;
+    }
+    rows.push({
+      competition_id: comp.id,
+      ticker: a.ticker,
+      price_raw: read.priceRaw,
+      decimals: read.decimals,
+      feed_address: read.feedAddress,
+      feed_updated_at: new Date(read.updatedAtMs).toISOString(),
+      captured_at: nowIso,
+    });
+  }
+
+  if (rows.length > 0) {
+    // ignoreDuplicates → idempotent append (same feed round is a no-op).
+    const { error } = await supabaseAdmin()
+      .from("hc_market_price_history")
+      .upsert(rows, { onConflict: "competition_id,ticker,feed_updated_at", ignoreDuplicates: true });
+    if (error) rejected.push(`insert:${error.message}`);
+  }
+  if (rejected.length > 0) {
+    console.warn(`[markets] ${comp.slug} periodic snapshot skipped: ${rejected.join(", ")}`);
+  }
+  return { recorded: rows.length, rejected };
+}
+
 async function callConfirm(id: string, nowIso: string) {
   await supabaseAdmin().rpc("hc_market_confirm", { p_competition_id: id, p_now: nowIso });
 }
@@ -633,6 +825,18 @@ export async function tickCompetitions(): Promise<{ processed: string[] }> {
 
   for (const comp of comps) {
     try {
+      // Record periodic price history (for 24h change) while a competition is
+      // open/live. Independent of state transitions; failures are logged, not
+      // fatal, and never block the boundary handling below.
+      if (["registration", "confirmed", "live"].includes(comp.status)) {
+        try {
+          const snap = await snapshotPeriodic(comp, nowIso);
+          processed.push(`${comp.slug}:history(${snap.recorded})`);
+        } catch {
+          processed.push(`${comp.slug}:history_error`);
+        }
+      }
+
       if (comp.status === "registration" && nowMs >= toMs(comp.starts_at)) {
         const priced = await snapshotStart(comp, nowIso);
         if (priced < comp.asset_count) {

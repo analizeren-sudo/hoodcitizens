@@ -70,6 +70,14 @@ export function formatUtcStamp(ms: number): string {
   return `${mon} ${day} · ${h}:${mm} ${ampm} UTC`;
 }
 
+/** Compact UTC clock, e.g. "15:04 UTC" (24h). Always UTC. */
+export function formatUtcClock(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm} UTC`;
+}
+
 /** Whole-HC group-separated string from a micro-HC base-10 string. */
 export function formatHcFromMicro(micro: string): string {
   const whole = BigInt(micro || "0") / MICRO_PER_HC;

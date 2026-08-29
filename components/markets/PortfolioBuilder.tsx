@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { Loader2, Check, Lock, Zap, AlertTriangle, Flame } from "lucide-react";
 import { enterPortfolio, MarketsError } from "@/lib/marketsClient";
-import { formatHcFromMicro } from "@/lib/marketsConfig";
-import type { CompetitionView, MyPortfolio, MarketAssetCard } from "@/lib/marketsTypes";
+import { formatHcFromMicro, formatUtcClock } from "@/lib/marketsConfig";
+import type { CompetitionView, MyPortfolio, MarketAssetCard, PortfolioAssetQuote, AssetQuote } from "@/lib/marketsTypes";
 
 const ENTRY_HC_LABEL = "250,000";
 
@@ -12,6 +12,71 @@ function pct(n: number | null): string {
   if (n == null) return "—";
   const s = n >= 0 ? "+" : "";
   return `${s}${n.toFixed(2)}%`;
+}
+
+/** Colored % change, or a muted "—" when unavailable/insufficient history. */
+function ChangePill({ value, available }: { value: number | null; available: boolean }) {
+  if (value == null) return <span className="text-muted">{available ? "—" : "—"}</span>;
+  return <span className={value >= 0 ? "text-hood-green" : "text-red-300"}>{pct(value)}</span>;
+}
+
+/** LIVE / STALE / UNAVAILABLE badge with the last-updated UTC time. */
+function QuoteStatusBadge({ asset }: { asset: AssetQuote }) {
+  const tone =
+    asset.status === "LIVE"
+      ? "border-hood-green/40 text-hood-green"
+      : asset.status === "STALE"
+        ? "border-amber-300/40 text-amber-300"
+        : "border-white/15 text-muted";
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest ${tone}`}>
+        <span className={`h-1.5 w-1.5 rounded-full ${asset.status === "LIVE" ? "bg-hood-green animate-pulse" : asset.status === "STALE" ? "bg-amber-300" : "bg-muted/60"}`} />
+        {asset.status}
+      </span>
+      {asset.updatedAtMs != null && (
+        <span className="text-[9px] tabular-nums text-muted">{formatUtcClock(asset.updatedAtMs)}</span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Start-price + performance-since-start row. Before the competition begins there
+ * is no official start snapshot, so it reads "Start: — until competition begins".
+ */
+function StartRow({ asset }: { asset: AssetQuote }) {
+  if (asset.startPriceDisplay == null) {
+    return (
+      <div className="mt-2 text-[11px] text-muted">
+        Start: <span className="text-muted">— until competition begins</span>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2 text-[11px] tabular-nums">
+      <span className="text-muted">Start: ${asset.startPriceDisplay}</span>
+      {asset.sinceStartPct != null && (
+        <span className={asset.sinceStartPct >= 0 ? "text-hood-green" : "text-red-300"}>{pct(asset.sinceStartPct)}</span>
+      )}
+    </div>
+  );
+}
+
+/** Compact "LIVE PRICES · UPDATED HH:MM UTC" status line (UTC only). */
+function PricesStatusLine({ updatedAtMs }: { updatedAtMs: number | null }) {
+  return (
+    <div className="mt-6 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
+      <span className="h-1.5 w-1.5 rounded-full bg-hood-green animate-pulse" />
+      Live Prices
+      {updatedAtMs != null && (
+        <>
+          <span className="text-white/20">·</span>
+          Updated {formatUtcClock(updatedAtMs)}
+        </>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -117,6 +182,8 @@ export default function PortfolioBuilder({
           {selectedCount}/{competition.assetsPerPortfolio} Assets Selected
         </span>
       </div>
+
+      <PricesStatusLine updatedAtMs={competition.pricesUpdatedAtMs} />
 
       {!entryOpen && (
         <p className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-sm text-muted">
@@ -308,8 +375,6 @@ function AssetGridCard({
   onToggle: () => void;
   onConviction: () => void;
 }) {
-  const changeColor =
-    asset.changePct == null ? "text-muted" : asset.changePct >= 0 ? "text-hood-green" : "text-red-300";
   return (
     <div
       className={`card-hood group relative flex flex-col p-4 transition-colors ${
@@ -336,11 +401,15 @@ function AssetGridCard({
           <div className="font-display text-lg font-bold tabular-nums text-white">
             {asset.priceDisplay ? `$${asset.priceDisplay}` : "—"}
           </div>
-          <div className={`text-[11px] font-semibold tabular-nums ${changeColor}`}>
-            {asset.changePct == null ? (asset.available ? "—" : asset.stale ? "Stale" : "Unavailable") : pct(asset.changePct)}
+          <div className="text-[11px] font-semibold tabular-nums">
+            <span className="text-muted">24h </span>
+            <ChangePill value={asset.change24hPct} available={asset.available} />
           </div>
         </div>
+        <QuoteStatusBadge asset={asset} />
       </div>
+
+      <StartRow asset={asset} />
 
       <div className="mt-4 flex flex-col gap-1.5">
         <button
@@ -371,6 +440,42 @@ function AssetGridCard({
   );
 }
 
+/**
+ * One asset inside the locked portfolio, in the required format:
+ *   GOOGL
+ *   $XXX.XX
+ *   +X.XX%
+ *   Start: — until competition begins
+ * The conviction pick is labelled "· CONVICTION 2X".
+ */
+function LockedAssetCard({ asset }: { asset: PortfolioAssetQuote }) {
+  return (
+    <div
+      className={`rounded-xl border px-4 py-3 ${
+        asset.isConviction ? "border-hood-green bg-hood-green/[0.06]" : "border-white/[0.08] bg-white/[0.02]"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-display text-base font-bold text-white">
+          {asset.ticker}
+          {asset.isConviction && (
+            <span className="ml-1.5 text-[9px] font-bold uppercase tracking-widest text-hood-green">· Conviction 2X</span>
+          )}
+        </span>
+        <QuoteStatusBadge asset={asset} />
+      </div>
+      <div className="mt-2 font-display text-lg font-bold tabular-nums text-white">
+        {asset.priceDisplay ? `$${asset.priceDisplay}` : "—"}
+      </div>
+      <div className="text-[11px] font-semibold tabular-nums">
+        <span className="text-muted">24h </span>
+        <ChangePill value={asset.change24hPct} available={asset.available} />
+      </div>
+      <StartRow asset={asset} />
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Locked portfolio state                                                     */
 /* -------------------------------------------------------------------------- */
@@ -388,21 +493,12 @@ function LockedPortfolio({ competition, myPortfolio }: { competition: Competitio
             Admin Test — excluded from pool
           </span>
         )}
-        <div className="mt-5 grid grid-cols-3 gap-3">
+        <div className="mt-3">
+          <PricesStatusLine updatedAtMs={myPortfolio.pricesUpdatedAtMs} />
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
           {myPortfolio.assets.map((a) => (
-            <div
-              key={a.ticker}
-              className={`rounded-xl border px-4 py-3 text-center ${
-                a.isConviction ? "border-hood-green bg-hood-green/[0.06]" : "border-white/[0.08] bg-white/[0.02]"
-              }`}
-            >
-              <div className="font-display text-base font-bold text-white">{a.ticker}</div>
-              {a.isConviction && (
-                <div className="mt-1 inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-hood-green">
-                  <Zap className="h-3 w-3" /> 2X
-                </div>
-              )}
-            </div>
+            <LockedAssetCard key={a.ticker} asset={a} />
           ))}
         </div>
         {myPortfolio.rank != null && (

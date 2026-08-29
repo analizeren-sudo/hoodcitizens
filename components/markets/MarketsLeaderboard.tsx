@@ -119,43 +119,81 @@ export default function MarketsLeaderboard({ refreshKey, live }: { refreshKey: n
 }
 
 function Row({ r, rewardsFinal }: { r: LeaderboardRow; rewardsFinal: boolean }) {
+  const [open, setOpen] = useState(false);
   const top3 = r.rank <= 3;
   const reward = BigInt(r.rewardMicro || "0");
+  const hasBreakdown = r.breakdown.length > 0;
+  const rowTone = r.isYou
+    ? "bg-hood-green/[0.06] [&>td]:border-hood-green/40"
+    : "bg-white/[0.02] [&>td]:border-white/[0.06]";
   return (
-    <tr
-      className={`text-sm ${
-        r.isYou
-          ? "bg-hood-green/[0.06] [&>td]:border-hood-green/40"
-          : "bg-white/[0.02] [&>td]:border-white/[0.06]"
-      }`}
-    >
-      <td className="rounded-l-xl border-y border-l px-4 py-3">
-        <span
-          className={`inline-flex h-7 w-7 items-center justify-center rounded-full font-display text-xs font-bold ${
-            top3 ? "bg-hood-green text-black" : "border border-white/15 text-white"
-          }`}
-        >
-          {r.rank}
-        </span>
-      </td>
-      <td className="border-y px-4 py-3 font-medium text-white">
-        {r.citizen}
-        {r.isYou && <span className="ml-2 text-[10px] font-bold uppercase tracking-widest text-hood-green">You</span>}
-      </td>
-      <td className={`border-y px-4 py-3 text-right tabular-nums ${r.portfolioReturnPct >= 0 ? "text-hood-green" : "text-red-300"}`}>
-        {pct(r.portfolioReturnPct)}
-      </td>
-      <td className="border-y px-4 py-3 text-center font-semibold text-white">{r.convictionTicker}</td>
-      <td className={`border-y px-4 py-3 text-right font-semibold tabular-nums ${r.scorePct >= 0 ? "text-white" : "text-red-300"}`}>
-        {pct(r.scorePct)}
-      </td>
-      <td className="rounded-r-xl border-y border-r px-4 py-3 text-right tabular-nums">
-        {reward > 0n ? (
-          <span className="font-semibold text-hood-green">{formatHcFromMicro(r.rewardMicro)} HC</span>
-        ) : (
-          <span className="text-muted">{rewardsFinal ? "—" : "—"}</span>
-        )}
-      </td>
-    </tr>
+    <>
+      <tr
+        className={`text-sm ${rowTone} ${hasBreakdown ? "cursor-pointer" : ""}`}
+        onClick={hasBreakdown ? () => setOpen((o) => !o) : undefined}
+      >
+        <td className="rounded-l-xl border-y border-l px-4 py-3">
+          <span
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-full font-display text-xs font-bold ${
+              top3 ? "bg-hood-green text-black" : "border border-white/15 text-white"
+            }`}
+          >
+            {r.rank}
+          </span>
+        </td>
+        <td className="border-y px-4 py-3 font-medium text-white">
+          {hasBreakdown && <span className="mr-2 text-hood-green">{open ? "▾" : "▸"}</span>}
+          {r.citizen}
+          {r.isYou && <span className="ml-2 text-[10px] font-bold uppercase tracking-widest text-hood-green">You</span>}
+        </td>
+        <td className={`border-y px-4 py-3 text-right tabular-nums ${r.portfolioReturnPct >= 0 ? "text-hood-green" : "text-red-300"}`}>
+          {pct(r.portfolioReturnPct)}
+        </td>
+        <td className="border-y px-4 py-3 text-center font-semibold text-white">{r.convictionTicker}</td>
+        <td className={`border-y px-4 py-3 text-right font-semibold tabular-nums ${r.scorePct >= 0 ? "text-white" : "text-red-300"}`}>
+          {pct(r.scorePct)}
+        </td>
+        <td className="rounded-r-xl border-y border-r px-4 py-3 text-right tabular-nums">
+          {reward > 0n ? (
+            <span className="font-semibold text-hood-green">{formatHcFromMicro(r.rewardMicro)} HC</span>
+          ) : (
+            <span className="text-muted">{rewardsFinal ? "—" : "—"}</span>
+          )}
+        </td>
+      </tr>
+      {open && hasBreakdown && (
+        <tr className={rowTone}>
+          <td colSpan={6} className="rounded-b-xl border-x border-b px-4 py-3">
+            <div className="grid gap-2 sm:grid-cols-3">
+              {r.breakdown.map((a) => (
+                <div key={a.ticker} className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-sm font-bold text-white">
+                      {a.ticker}
+                      {a.isConviction && <span className="ml-1 text-[9px] font-bold uppercase tracking-widest text-hood-green">2X</span>}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-white">{a.priceDisplay ? `$${a.priceDisplay}` : "—"}</span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[10px] tabular-nums">
+                    <span className="text-muted">
+                      Since start{" "}
+                      <span className={a.sinceStartPct == null ? "text-muted" : a.sinceStartPct >= 0 ? "text-hood-green" : "text-red-300"}>
+                        {a.sinceStartPct == null ? "—" : pct(a.sinceStartPct)}
+                      </span>
+                    </span>
+                    <span className="text-muted">
+                      24h{" "}
+                      <span className={a.change24hPct == null ? "text-muted" : a.change24hPct >= 0 ? "text-hood-green" : "text-red-300"}>
+                        {a.change24hPct == null ? "—" : pct(a.change24hPct)}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }

@@ -175,6 +175,41 @@ export function rankMarketEntries<T extends RankableEntry>(rows: T[]): RankedMar
 }
 
 /* -------------------------------------------------------------------------- */
+/*  24-hour change — pure snapshot selection.                                  */
+/* -------------------------------------------------------------------------- */
+
+export type PriceHistoryPoint = {
+  /** ms since epoch of the recorded price (the feed's updatedAt). */
+  atMs: number;
+  /** Raw Chainlink answer (integer, its own decimals) as a base-10 string. */
+  priceRaw: string;
+};
+
+/**
+ * Pick the recorded price closest to `targetMs` (≈ now − 24h), but only if a
+ * point exists within `toleranceMs` of the target. Returns null when history is
+ * insufficient — the caller then shows "—" and NEVER manufactures a value.
+ * Pure + deterministic (ties broken by the earlier timestamp).
+ */
+export function pickClosestSnapshot(
+  history: PriceHistoryPoint[],
+  targetMs: number,
+  toleranceMs: number
+): PriceHistoryPoint | null {
+  let best: PriceHistoryPoint | null = null;
+  let bestDelta = Infinity;
+  for (const p of history) {
+    const delta = Math.abs(p.atMs - targetMs);
+    if (delta < bestDelta || (delta === bestDelta && best != null && p.atMs < best.atMs)) {
+      best = p;
+      bestDelta = delta;
+    }
+  }
+  if (!best || bestDelta > toleranceMs) return null;
+  return best;
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Pool projection helpers (server-computed, for the live pool card).         */
 /* -------------------------------------------------------------------------- */
 
