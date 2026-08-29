@@ -16,7 +16,7 @@ const POINTS: Point[] = [
   {
     icon: Wallet,
     title: "Mint pricing",
-    desc: "Team, Genesis wallets and GTD WL mint free. Public mint is $1. Users also cover the standard Robinhood Chain network fee.",
+    desc: "Team/Treasury, Genesis wallets and GTD WL mint free. Public mint is $1. Users also cover the standard Robinhood Chain network fee.",
   },
   {
     icon: Globe,

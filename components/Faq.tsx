@@ -33,7 +33,7 @@ const MarketsLink = ({ children }: { children: ReactNode }) => (
 const FAQS: Faq[] = [
   {
     q: "How much does the mint cost?",
-    a: "Team, Genesis wallets and GTD WL mint free. Public mint is $1. Everyone also covers the standard Robinhood Chain network transaction fee.",
+    a: "Team/Treasury, Genesis wallets and GTD WL mint free. Public mint is $1. Everyone also covers the standard Robinhood Chain network transaction fee.",
   },
   {
     q: "What is Hood Markets?",

@@ -155,8 +155,8 @@ export default function Hero() {
             data-hero-fade
             className="mt-7 max-w-md text-lg leading-relaxed text-muted"
           >
-            A community-first NFT collection built for the early citizens of
-            Robinhood Chain.
+            A community-powered ecosystem built around Citizens, HC Points and
+            RWA markets on Robinhood Chain.
           </p>
 
           <div data-hero-fade className="mt-9 flex flex-wrap items-center gap-4">
