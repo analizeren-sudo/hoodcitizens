@@ -22,6 +22,7 @@ import {
   walletStakingMicro,
   type LedgerPosition,
 } from "./points";
+import { NON_EARNING_TX_TYPES } from "./earnedScore";
 
 const CONTRACT = HC_CONTRACT.toLowerCase();
 const RATE = MICRO_PER_DAY_PER_NFT.toString();
@@ -55,9 +56,9 @@ export type WalletState = {
   positions: ActivePosition[];
 };
 
-/** An adjustment counts toward EARNED (never lowered by Store spends). */
+/** An adjustment counts toward EARNED (never lowered by Store/Market spends). */
 function isEarning(txType: string | null, amountMicro: bigint): boolean {
-  return txType !== "STORE_PURCHASE" && amountMicro > 0n;
+  return !NON_EARNING_TX_TYPES.has(txType ?? "") && amountMicro > 0n;
 }
 
 /** Both adjustment sums for a wallet: net (all, signed) and earning-only. */

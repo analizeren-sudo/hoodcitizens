@@ -61,6 +61,8 @@ export type HoodmapPhase = {
   quote?: string;
   /** True once this phase is live; false = a future milestone. */
   live: boolean;
+  /** Status label shown in the pill, e.g. "LIVE", "SEP 2", "SOON", "FUTURE". */
+  status: string;
 };
 
 export const HOODMAP_PHASES: HoodmapPhase[] = [
@@ -69,22 +71,23 @@ export const HOODMAP_PHASES: HoodmapPhase[] = [
     slug: "enter-the-hood",
     title: "Enter the Hood",
     tagline: `${CITIZEN_SUPPLY_LABEL} Citizens enter the Hood.`,
-    lead: `${CITIZEN_SUPPLY_LABEL} Hood Citizens. Free mint. Your Citizen becomes your entry into everything that follows — the start of a holder ecosystem, not a finish line.`,
+    lead: `${CITIZEN_SUPPLY_LABEL} Hood Citizens form the founding population. Your Citizen becomes your entry into everything that follows — the start of a holder ecosystem, not a finish line.`,
     points: [
       `${CITIZEN_SUPPLY_LABEL} Hood Citizens`,
-      "Free mint",
+      "GTD WL free · Public $1",
       "Holder ecosystem",
       "Your entry into everything that follows",
     ],
     quote: "Minting a Citizen isn't the finish line. It's your entry into the Hood.",
     live: true,
+    status: "LIVE",
   },
   {
     id: "02",
-    slug: "earn-your-status",
-    title: "Earn Your Status",
+    slug: "earn-hc-points",
+    title: "Earn HC Points",
     tagline: "Stake your Citizens. Earn HC Points. Build your status.",
-    lead: `Connect your wallet at hoodcitizens.xyz, see the Hood Citizens held by that wallet on Robinhood Chain, and stake one or more of them. Every staked Citizen earns ${HC_POINTS_PER_DAY_LABEL} HC Points every 24 hours — accruing continuously, second by second, for as long as it stays staked.`,
+    lead: `Connect your wallet, see the Hood Citizens held by that wallet on Robinhood Chain, and stake one or more of them. Every staked Citizen earns ${HC_POINTS_PER_DAY_LABEL} HC Points every 24 hours — accruing continuously, second by second, for as long as it stays staked.`,
     points: [
       "Connect wallet on Robinhood Chain",
       "Stake one or multiple Citizens",
@@ -92,26 +95,43 @@ export const HOODMAP_PHASES: HoodmapPhase[] = [
       "Live, continuous HC Points balance",
     ],
     quote: "Stake. Participate. Build status.",
-    live: false,
+    live: true,
+    status: "LIVE",
   },
   {
     id: "03",
-    slug: "the-underground",
-    title: "The Underground",
-    tagline: "Your activity unlocks more of the Hood.",
-    lead: "HC Points and holder activity may eventually unlock deeper layers of the Hood — access that reflects real participation rather than a single mint.",
+    slug: "hood-markets",
+    title: "Hood Markets",
+    tagline: "Spend HC Points in weekly RWA competitions.",
+    lead: "Use HC Points to enter weekly RWA competitions. Pick three assets, choose one Conviction Pick and compete on the live leaderboard.",
     points: [
-      "Community quests",
-      "Partner opportunities",
-      "Exclusive raffles & WL opportunities",
-      "Special rewards & limited experiences",
-      "Future ecosystem utilities",
+      "Pick 3 Robinhood Chain RWAs",
+      "Choose 1 Conviction Pick — counts 2X",
+      "Live leaderboard & prize pool",
+      "Free to play with HC Points",
     ],
-    quote: "Your activity inside the Hood determines what you can access.",
+    quote: "Pick 3. Choose 1. Beat the market.",
     live: false,
+    status: "SEP 2",
   },
   {
     id: "04",
+    slug: "expand-the-market",
+    title: "Expand the Market",
+    tagline: "More competitions, more ways to use HC Points.",
+    lead: "Hood Markets grows: new competition formats, more eligible assets, seasonal events and deeper ways for holder activity to matter across the Hood.",
+    points: [
+      "New competition formats & seasons",
+      "More eligible RWA assets",
+      "Community quests & partner opportunities",
+      "Deeper holder utility",
+    ],
+    quote: "Your activity inside the Hood determines what you can access.",
+    live: false,
+    status: "SOON",
+  },
+  {
+    id: "05",
     slug: "the-hc-economy",
     title: "The $HC Economy",
     tagline: "$HC is planned as a future economic layer of the ecosystem.",
@@ -123,22 +143,8 @@ export const HOODMAP_PHASES: HoodmapPhase[] = [
       "Partner ecosystem integrations",
     ],
     quote:
-      "HC Points are not $HC. $HC design, utility and distribution mechanics remain subject to development and may evolve.",
+      "HC Points are not $HC and have no monetary value. $HC design, utility and distribution mechanics remain subject to development and may evolve.",
     live: false,
-  },
-  {
-    id: "05",
-    slug: "expand-the-hood",
-    title: "Expand the Hood",
-    tagline: "The Hood doesn't stop at the collection.",
-    lead: "The vision goes beyond ownership: partnerships, community experiences, holder campaigns, ecosystem integrations and new ways to participate.",
-    points: [
-      "Partnerships",
-      "Community experiences & holder campaigns",
-      "Ecosystem integrations",
-      "New utilities & new ways to participate",
-    ],
-    quote: "This is only the beginning.",
-    live: false,
+    status: "FUTURE",
   },
 ];

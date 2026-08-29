@@ -25,7 +25,8 @@ export const SITE_ROUTES: SiteRoute[] = [
     label: "Wallet Checker",
     inHeader: false,
   },
-  { path: "/faq", section: "faq", label: "FAQ", inHeader: true },
+  // FAQ moved out of the desktop header (still in the footer + reachable at /faq).
+  { path: "/faq", section: "faq", label: "FAQ", inHeader: false },
 ];
 
 export const HEADER_ROUTES = SITE_ROUTES.filter((r) => r.inHeader);

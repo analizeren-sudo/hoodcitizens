@@ -1,7 +1,8 @@
 "use client";
 
 /** Internal Hub tab navigation. Mobile: horizontal scroll; desktop: inline. */
-import { Layers, Target, ShoppingBag, Trophy, User } from "lucide-react";
+import Link from "next/link";
+import { Layers, Target, ShoppingBag, Trophy, User, LineChart } from "lucide-react";
 
 export type HubTab = "citizens" | "missions" | "store" | "leaderboard" | "profile";
 
@@ -35,6 +36,14 @@ export default function HubNav({ tab, onChange }: { tab: HubTab; onChange: (t: H
             </button>
           );
         })}
+        {/* Hood Markets is its own first-class product page. */}
+        <Link
+          href="/citizens/markets"
+          className="inline-flex items-center gap-2 rounded-full border border-hood-green/30 bg-hood-green/[0.04] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-hood-green transition-colors hover:border-hood-green/60 hover:bg-hood-green/[0.08]"
+        >
+          <LineChart className="h-4 w-4" />
+          Markets
+        </Link>
       </div>
     </nav>
   );

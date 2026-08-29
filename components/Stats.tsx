@@ -1,14 +1,14 @@
 "use client";
 
-import { Layers, Gift, Boxes, Wallet } from "lucide-react";
+import { Layers, Gift, Boxes, Eye } from "lucide-react";
 import Reveal from "./ui/Reveal";
 import Counter from "./ui/Counter";
 
 const STATS = [
   { icon: Layers, value: 3333, label: "Total Supply", counter: true },
-  { icon: Gift, display: "FREE", label: "Mint Price", accent: true },
+  { icon: Gift, display: "GTD FREE / PUBLIC $1", label: "Mint", accent: true, small: true },
   { icon: Boxes, display: "Robinhood Chain", label: "Network", small: true },
-  { icon: Wallet, display: "1", label: "Wallet Limit" },
+  { icon: Eye, display: "48H", label: "Reveal After Sellout" },
 ];
 
 export default function Stats() {

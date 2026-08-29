@@ -7,6 +7,7 @@ import Navbar from "@/components/Navbar";
 import Hero from "@/components/Hero";
 import Stats from "@/components/Stats";
 import CharacterShowcase from "@/components/CharacterShowcase";
+import HomeMarkets from "@/components/HomeMarkets";
 import MintInfo from "@/components/MintInfo";
 import Hoodmap from "@/components/Hoodmap";
 import Faq from "@/components/Faq";
@@ -49,6 +50,7 @@ export default function LandingShell() {
         <Hero />
         <Stats />
         <CharacterShowcase />
+        <HomeMarkets />
         <MintInfo />
         <Hoodmap />
         <Faq />

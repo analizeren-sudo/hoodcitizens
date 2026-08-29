@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   motion,
   useMotionValue,
@@ -12,6 +12,7 @@ import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useIsomorphicLayoutEffect } from "@/lib/useIsomorphicLayoutEffect";
 import { LINKS } from "@/lib/links";
+import { MINT_AT_MS } from "@/lib/config";
 import MagneticButton from "./ui/MagneticButton";
 import HeroCarousel from "./HeroCarousel";
 import { Sparkles } from "lucide-react";
@@ -22,6 +23,12 @@ export default function Hero() {
   const root = useRef<HTMLDivElement>(null);
   const bgText = useRef<HTMLDivElement>(null);
   const prefersReduced = useReducedMotion();
+
+  // Time-based mint label (SEP 2 → NOW at the mint instant), resolved after mount
+  // so the render stays pure and the SSR/client initial markup matches.
+  const [mintLive, setMintLive] = useState(false);
+  useEffect(() => setMintLive(Date.now() >= MINT_AT_MS), []);
+  const mintLabel = mintLive ? "Mint Now" : "Mint Sep 2";
 
   // Mouse parallax (desktop only — driven by pointer move on the section)
   const mx = useMotionValue(0);
@@ -153,18 +160,30 @@ export default function Hero() {
           </p>
 
           <div data-hero-fade className="mt-9 flex flex-wrap items-center gap-4">
-            <MagneticButton href={LINKS.citizens} withArrow>
-              Enter Citizens Hub
+            <MagneticButton href={LINKS.mint} withArrow>
+              {mintLabel}
             </MagneticButton>
 
-            <MagneticButton
+            <MagneticButton href="/citizens/markets" variant="outline">
+              Explore Hood Markets
+            </MagneticButton>
+          </div>
+
+          <div data-hero-fade className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+            <a
+              href={LINKS.citizens}
+              className="font-semibold text-white/85 transition-colors hover:text-hood-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+            >
+              Enter Citizens Hub →
+            </a>
+            <a
               href={LINKS.opensea}
-              variant="outline"
               target="_blank"
               rel="noopener noreferrer"
+              className="text-muted transition-colors hover:text-hood-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
             >
               View on OpenSea
-            </MagneticButton>
+            </a>
           </div>
         </div>
 

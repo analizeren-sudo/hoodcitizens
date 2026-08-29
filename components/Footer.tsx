@@ -10,8 +10,8 @@ import { Copy, Check } from "lucide-react";
 import { LINKS, EXTERNAL_LINK_PROPS } from "@/lib/links";
 
 const NAV = [
-  { label: "About", href: LINKS.about },
   { label: "Citizens Hub", href: LINKS.citizens },
+  { label: "Hood Markets", href: "/citizens/markets" },
   { label: "Hoodmap", href: LINKS.hoodmap },
   { label: "FAQ", href: LINKS.faq },
 ];

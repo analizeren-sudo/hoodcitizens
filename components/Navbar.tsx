@@ -8,14 +8,14 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Menu, X } from "lucide-react";
 import { LINKS } from "@/lib/links";
 import { HEADER_ROUTES } from "@/lib/nav";
-import WlHeaderCta from "./WlHeaderCta";
+import MintCta from "./MintCta";
+import MarketsNavLink from "./MarketsNavLink";
 
 type NavItem = { label: string; href: string; external?: boolean };
 
-const NAV_LINKS: NavItem[] = [
-  ...HEADER_ROUTES.map((r) => ({ label: r.label, href: r.path })),
-  { label: "X", href: LINKS.xProfile, external: true },
-];
+// About · Citizens · Hoodmap (FAQ now lives in the footer). Markets + X + the
+// Mint CTA are rendered explicitly after this list.
+const NAV_LINKS: NavItem[] = HEADER_ROUTES.map((r) => ({ label: r.label, href: r.path }));
 
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
@@ -107,7 +107,18 @@ export default function Navbar() {
                 </Link>
               );
             })}
-            <WlHeaderCta />
+            <MarketsNavLink />
+            <a
+              href={LINKS.xProfile}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Follow Hood Citizens on X"
+              className="group relative rounded text-sm font-medium text-muted transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+            >
+              X
+              <span className="absolute -bottom-1 left-0 h-px w-0 bg-hood-green transition-all duration-300 group-hover:w-full" />
+            </a>
+            <MintCta />
           </div>
 
           <button
@@ -182,8 +193,19 @@ export default function Navbar() {
                   </motion.div>
                 );
               })}
+              <MarketsNavLink mobile onClick={() => setOpen(false)} />
+              <a
+                href={LINKS.xProfile}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Follow Hood Citizens on X"
+                onClick={() => setOpen(false)}
+                className="border-b border-white/5 py-5 text-4xl font-semibold tracking-tight text-white transition-colors"
+              >
+                X
+              </a>
               <div className="mt-8">
-                <WlHeaderCta full onClick={() => setOpen(false)} />
+                <MintCta full onClick={() => setOpen(false)} />
               </div>
             </div>
           </motion.div>

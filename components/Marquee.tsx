@@ -2,9 +2,11 @@
 
 const ITEMS = [
   "BUILT ON ROBINHOOD CHAIN",
-  "FREE MINT",
   "3,333 CITIZENS",
-  "COMMUNITY FIRST",
+  "GTD FREE",
+  "PUBLIC $1",
+  "HOOD MARKETS",
+  "PICK 3. CHOOSE 1. BEAT THE MARKET.",
 ];
 
 // Repeat the set enough times that a single row is wider than any viewport,

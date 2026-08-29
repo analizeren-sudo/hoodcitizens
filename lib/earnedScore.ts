@@ -15,9 +15,24 @@ export type EarnedAdjustment = {
   txType: string;
 };
 
-/** An adjustment counts toward EARNED score when it is a positive, non-Store credit. */
+/**
+ * Ledger types that NEVER count toward lifetime-earned, regardless of sign:
+ *   • STORE_PURCHASE — a spend (debit); spending must never lower earned rank.
+ *   • MARKET_ENTRY   — a Hood Markets entry-fee spend (debit).
+ *   • MARKET_REFUND  — a reversal of a cancelled entry; it returns spendable
+ *     points but is NOT new earnings (the entry debit never reduced earned, so
+ *     its refund must not inflate earned).
+ * MARKET_REWARD (won prize points) IS earning, like mission/achievement rewards.
+ */
+export const NON_EARNING_TX_TYPES: ReadonlySet<string> = new Set([
+  "STORE_PURCHASE",
+  "MARKET_ENTRY",
+  "MARKET_REFUND",
+]);
+
+/** An adjustment counts toward EARNED score when it is a positive, earning-type credit. */
 export function isEarningAdjustment(a: { amountMicro: bigint; txType: string }): boolean {
-  return a.txType !== "STORE_PURCHASE" && a.amountMicro > 0n;
+  return !NON_EARNING_TX_TYPES.has(a.txType) && a.amountMicro > 0n;
 }
 
 /** Sum of every EARNING adjustment — the lifetime non-staking earned total. */

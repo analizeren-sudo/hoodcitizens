@@ -21,38 +21,75 @@ const OpenSeaLink = ({ children }: { children: ReactNode }) => (
 
 type Faq = { q: string; a: ReactNode };
 
+const MarketsLink = ({ children }: { children: ReactNode }) => (
+  <Link
+    href="/citizens/markets"
+    className="font-semibold text-hood-green transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hood-green/60"
+  >
+    {children}
+  </Link>
+);
+
 const FAQS: Faq[] = [
   {
-    q: "Is the mint free?",
-    a: "Yes. Hood Citizens is a free mint. Users only cover the standard Robinhood Chain network transaction fee.",
+    q: "How much does the mint cost?",
+    a: "Team, Genesis wallets and GTD WL mint free. Public mint is $1. Everyone also covers the standard Robinhood Chain network transaction fee.",
+  },
+  {
+    q: "What is Hood Markets?",
+    a: (
+      <>
+        Hood Markets is a free fantasy RWA competition powered by HC Points. Pick three
+        Robinhood Chain assets, choose one Conviction Pick and climb the live leaderboard.
+        It lives inside Citizens Hub at <MarketsLink>Hood Markets</MarketsLink>.
+      </>
+    ),
+  },
+  {
+    q: "How do HC Points work?",
+    a: "HC Points are a free participation record with no monetary value. You earn them by staking your Citizens in Citizens Hub, and you spend them to enter Hood Markets competitions. They are not $HC and carry no promised financial value.",
+  },
+  {
+    q: "What is a Conviction Pick?",
+    a: "When you build a portfolio you select three assets and mark one of them as your Conviction Pick. Your Conviction Pick's performance counts 2X in your normalized score — a bigger reward if you're right, a bigger cost if you're wrong.",
+  },
+  {
+    q: "Does Hood Markets execute real trades?",
+    a: "No. Hood Markets is a fantasy competition scored from official on-chain price data. It never executes real trades and does not accept, custody, deposit, withdraw or distribute real money or real-world assets.",
+  },
+  {
+    q: "When does Hood Markets launch?",
+    a: "Hood Markets opens to the public on September 2 at 3:00 PM UTC — two hours after the Hood Citizens mint. All times are shown in UTC.",
+  },
+  {
+    q: "Who can access Hood Markets before launch?",
+    a: "Before public launch, Hood Markets is in private admin testing and normal visitors see only the teaser. At launch it opens to everyone automatically.",
+  },
+  {
+    q: "How does the leaderboard work?",
+    a: "Every participant is scored from the same official start-price snapshot. Your score is the normalized return of your three assets, with the Conviction Pick weighted 2X. The public leaderboard ranks all portfolios live, with deterministic tie-breaking, and the top 10 share the prize pool at the end.",
   },
   {
     q: "What is Citizens Hub?",
-    a: "Citizens Hub is the holder dashboard for Hood Citizens. Connect your wallet to view your Citizens and access holder features.",
+    a: "Citizens Hub is the holder dashboard for Hood Citizens. Connect your wallet to view your Citizens, stake them to earn HC Points, and access Hood Markets.",
   },
   {
     q: "Where can I view the collection?",
     a: (
       <>
-        Hood Citizens can be viewed on{" "}
-        <OpenSeaLink>OpenSea</OpenSeaLink>.
+        Hood Citizens can be viewed on <OpenSeaLink>OpenSea</OpenSeaLink>.
       </>
     ),
   },
   {
-    q: "What network is Hood Citizens on?",
-    a: "Hood Citizens is built on Robinhood Chain.",
-  },
-  {
     q: "When does the collection reveal?",
-    a: "The Hood reveals when all 3,333 Citizens find a home. The full collection reveal unlocks once every Citizen is minted.",
+    a: "The Hood reveals 48 hours after all 3,333 Citizens are minted.",
   },
   {
     q: "What is the Hoodmap?",
     a: (
       <>
-        The Hoodmap outlines the long-term direction of the Hood Citizens
-        ecosystem.{" "}
+        The Hoodmap outlines the long-term direction of the Hood Citizens ecosystem.{" "}
         <Link
           href={LINKS.hoodmap}
           scroll={false}

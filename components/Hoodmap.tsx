@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { motion, useScroll, useTransform, useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import RevealHeading from "./ui/RevealHeading";
 import Reveal from "./ui/Reveal";
 import { HOODMAP_PHASES, type HoodmapPhase } from "@/lib/hoodmap";
+import { MARKETS_LAUNCH_AT_MS } from "@/lib/marketsConfig";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -18,6 +19,11 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 export default function Hoodmap() {
   const railRef = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
+
+  // The Hood Markets phase flips SEP 2 → LIVE at the public launch instant.
+  // Resolved after mount so the render stays pure (no Date.now() during render).
+  const [marketsLive, setMarketsLive] = useState(false);
+  useEffect(() => setMarketsLive(Date.now() >= MARKETS_LAUNCH_AT_MS), []);
 
   // Progress of the rail through the viewport drives the green fill.
   const { scrollYProgress } = useScroll({
@@ -56,13 +62,14 @@ export default function Hoodmap() {
           <Reveal delay={0.16}>
             <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-muted">
               Hood Citizens begins with the collection — but the vision goes
-              beyond ownership. Five phases, each rolling out when it&apos;s ready.
+              beyond ownership. Five phases, from minting your Citizen to the
+              future $HC economy.
             </p>
           </Reveal>
           <Reveal delay={0.22}>
             <p className="mx-auto mt-4 max-w-md text-sm italic leading-relaxed text-muted/70">
-              We don&apos;t build around arbitrary dates. Each phase rolls out
-              when it&apos;s ready.
+              Hood Markets opens September 2. The rest of the Hood rolls out as
+              each phase is ready.
             </p>
           </Reveal>
         </div>
@@ -82,7 +89,7 @@ export default function Hoodmap() {
 
           <ol className="space-y-10 md:space-y-14">
             {HOODMAP_PHASES.map((phase, i) => (
-              <PhaseRow key={phase.id} phase={phase} index={i} />
+              <PhaseRow key={phase.id} phase={phase} index={i} marketsLive={marketsLive} />
             ))}
           </ol>
         </div>
@@ -113,7 +120,18 @@ export default function Hoodmap() {
 /*  A single phase on the rail                                                */
 /* -------------------------------------------------------------------------- */
 
-function PhaseRow({ phase, index }: { phase: HoodmapPhase; index: number }) {
+function PhaseRow({
+  phase,
+  index,
+  marketsLive,
+}: {
+  phase: HoodmapPhase;
+  index: number;
+  marketsLive: boolean;
+}) {
+  const isMarkets = phase.slug === "hood-markets";
+  const live = isMarkets ? marketsLive : phase.live;
+  const status = isMarkets ? (marketsLive ? "LIVE" : "SEP 2") : phase.status;
   return (
     <motion.li
       initial={{ opacity: 0, y: 32 }}
@@ -126,12 +144,12 @@ function PhaseRow({ phase, index }: { phase: HoodmapPhase; index: number }) {
       <span className="absolute left-0 top-1 flex h-10 w-10 items-center justify-center md:h-12 md:w-12">
         <span
           className={`relative flex h-4 w-4 items-center justify-center rounded-full border ${
-            phase.live
+            live
               ? "border-hood-green bg-hood-green shadow-[0_0_14px_0_rgba(200,255,0,0.8)]"
               : "border-white/25 bg-base"
           }`}
         >
-          {phase.live && (
+          {live && (
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-hood-green/60" />
           )}
         </span>
@@ -147,7 +165,7 @@ function PhaseRow({ phase, index }: { phase: HoodmapPhase; index: number }) {
             <span className="font-display text-xl font-bold uppercase tracking-tight text-white md:text-2xl">
               {phase.title}
             </span>
-            <StatusPill live={phase.live} />
+            <StatusPill label={status} live={live} />
           </div>
 
           <p className="mt-3 text-base font-medium text-white/90">
@@ -177,21 +195,19 @@ function PhaseRow({ phase, index }: { phase: HoodmapPhase; index: number }) {
   );
 }
 
-function StatusPill({ live }: { live: boolean }) {
+function StatusPill({ label, live }: { label: string; live: boolean }) {
+  // "upcoming" = a concrete but not-yet-live milestone (e.g. a date) → green
+  // outline; generic future milestones ("SOON"/"FUTURE") stay muted.
+  const upcoming = !live && label !== "SOON" && label !== "FUTURE";
+  const tone = live || upcoming
+    ? "border-hood-green/40 bg-hood-green/[0.08] text-hood-green"
+    : "border-white/12 bg-white/[0.03] text-muted";
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] ${
-        live
-          ? "border-hood-green/40 bg-hood-green/[0.08] text-hood-green"
-          : "border-white/12 bg-white/[0.03] text-muted"
-      }`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] ${tone}`}
     >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${
-          live ? "bg-hood-green" : "bg-muted/60"
-        }`}
-      />
-      {live ? "Live" : "Soon"}
+      <span className={`h-1.5 w-1.5 rounded-full ${live || upcoming ? "bg-hood-green" : "bg-muted/60"}`} />
+      {label}
     </span>
   );
 }

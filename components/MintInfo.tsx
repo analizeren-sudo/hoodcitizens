@@ -14,14 +14,14 @@ type Point = {
 
 const POINTS: Point[] = [
   {
-    icon: Globe,
-    title: "Free mint",
-    desc: "Claiming a Citizen is free. Users only cover the standard Robinhood Chain network fee.",
+    icon: Wallet,
+    title: "Mint pricing",
+    desc: "Team, Genesis wallets and GTD WL mint free. Public mint is $1. Users also cover the standard Robinhood Chain network fee.",
   },
   {
-    icon: Wallet,
-    title: "One Citizen per wallet",
-    desc: "One wallet can mint a maximum of one Hood Citizen.",
+    icon: Globe,
+    title: "3,333 Citizens",
+    desc: "3,333 Citizens form the founding population of the Hood.",
   },
   {
     icon: Boxes,
@@ -84,10 +84,10 @@ export default function MintInfo() {
                   </span>
                 </div>
                 <p className="mt-2 text-sm text-muted">
-                  The Hood reveals when all 3,333 Citizens find a home.
+                  The Hood reveals 48 hours after all 3,333 Citizens find a home.
                 </p>
                 <p className="mt-1 text-xs font-medium uppercase tracking-widest text-muted/70">
-                  Unlocks at 3,333 / 3,333 Citizens
+                  Reveal: 48 hours after sold out
                 </p>
               </div>
             </motion.div>

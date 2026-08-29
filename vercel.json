@@ -3,6 +3,7 @@
   "crons": [
     { "path": "/api/cron/leaderboard", "schedule": "0 0 * * *" },
     { "path": "/api/cron/genesis", "schedule": "36 23 * * *" },
-    { "path": "/api/cron/discord-roles", "schedule": "0 */6 * * *" }
+    { "path": "/api/cron/discord-roles", "schedule": "0 */6 * * *" },
+    { "path": "/api/cron/markets", "schedule": "*/15 * * * *" }
   ]
 }
