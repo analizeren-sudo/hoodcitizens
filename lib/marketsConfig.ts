@@ -21,7 +21,7 @@ export const MINT_AT_ISO = "2026-09-02T13:00:00Z";
 export const MINT_AT_MS = Date.parse(MINT_AT_ISO);
 
 /** Default Hood Markets public launch (override server-side via HOOD_MARKETS_LAUNCH_AT). */
-export const MARKETS_LAUNCH_AT_ISO = "2026-09-02T15:00:00Z";
+export const MARKETS_LAUNCH_AT_ISO = "2026-09-02T17:00:00Z";
 export const MARKETS_LAUNCH_AT_MS = Date.parse(MARKETS_LAUNCH_AT_ISO);
 
 /* -------------------------------------------------------------------------- */

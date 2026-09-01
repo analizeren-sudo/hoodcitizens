@@ -1,7 +1,6 @@
 "use client";
 
 import MarketsCountdown from "./MarketsCountdown";
-import { formatUtcStamp } from "@/lib/marketsConfig";
 
 /**
  * Pre-launch teaser. Shown to normal visitors until the public launch instant.
@@ -41,10 +40,19 @@ export default function MarketsTeaser({
         </div>
 
         <div className="mx-auto mt-10 grid max-w-md gap-3 text-left sm:grid-cols-2">
-          <StampRow label="MINT" value="SEP 2 · 1:00 PM UTC" />
-          <StampRow label="HOOD MARKETS" value={formatUtcStamp(launchAtMs)} />
+          <StampRow label="MINT" value="SEP 2 · 2:00 PM UTC" />
+          <StampRow label="HOOD MARKETS" value="SEP 2 · 5:00 PM UTC" />
         </div>
-        <p className="mt-6 text-sm text-muted">Launching two hours after the Hood Citizens mint.</p>
+        <p className="mt-6 text-sm text-muted">Launching three hours after the Hood Citizens mint.</p>
+
+        <a
+          href="https://opensea.io/collection/hood-citizens-nfts/overview"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-6 inline-flex items-center justify-center rounded-full border border-hood-green/60 bg-hood-green/[0.06] px-8 py-3.5 text-sm font-semibold uppercase tracking-[0.14em] text-hood-green transition-colors hover:border-hood-green hover:bg-hood-green/[0.12] hover:text-[#d6ff33]"
+        >
+          View on OpenSea
+        </a>
 
         <span
           aria-disabled="true"
