@@ -13,6 +13,7 @@ import {
   verifyOwnership,
   getTransferOutTimestamp,
   getListedTokenIds,
+  ownersOf,
 } from "./chainServer";
 import { HC_CONTRACT } from "./chain";
 import { HC_POINTS_PER_NFT_PER_DAY } from "./hoodmap";
@@ -23,6 +24,7 @@ import {
   type LedgerPosition,
 } from "./points";
 import { NON_EARNING_TX_TYPES } from "./earnedScore";
+import { isProvablyTransferred } from "./ownershipReconcile";
 
 const CONTRACT = HC_CONTRACT.toLowerCase();
 const RATE = MICRO_PER_DAY_PER_NFT.toString();
@@ -136,8 +138,31 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
   const positions = await fetchPositions(wallet);
   const active = positions.filter((p) => p.status === "active");
 
-  // 3a) reconcile sale/transfer: close any active position no longer owned
-  const lost = active.filter((p) => !ownedSet.has(p.token_id));
+  // 3a) reconcile sale/transfer: close any active position the wallet has
+  //     PROVABLY transferred away.
+  //
+  //     CRITICAL: the bulk ownership sweep (getOwnedTokenIdsCached) can come back
+  //     empty or partial under RPC load / rate-limiting — individual ownerOf
+  //     calls in the multicall fail silently (allowFailure) and are simply
+  //     omitted from the owned set. Absence from that sweep therefore means
+  //     "not seen", NOT "confirmed sold". Closing on absence alone auto-unstakes
+  //     Citizens the holder still owns, and because a long-staked position is
+  //     settled only up to its last settle, closing it conservatively DISCARDS
+  //     all its accrued-but-unbanked points — the reported P0.
+  //
+  //     So we RE-CONFIRM every candidate with a direct, uncached ownerOf and
+  //     only close when the chain positively reports a DIFFERENT owner.
+  //     Undeterminable (null: revert / RPC error) or still-ours results are left
+  //     active and retried on the next reconcile (fail-closed — never erase).
+  const candidates = active.filter((p) => !ownedSet.has(p.token_id));
+  const confirmedOwners =
+    candidates.length > 0
+      ? await ownersOf(candidates.map((p) => p.token_id))
+      : new Map<number, string | null>();
+  const lost = candidates.filter((p) =>
+    isProvablyTransferred(confirmedOwners.get(p.token_id), wallet)
+  );
+  const lostIds = new Set(lost.map((p) => p.id));
   for (const p of lost) {
     let effectiveIso = p.last_settled_at; // conservative default (no extra credit)
     const outTs = await getTransferOutTimestamp(wallet, p.token_id);
@@ -157,7 +182,8 @@ export async function getWalletState(walletInput: string): Promise<WalletState> 
 
   // 3b) reconcile listing: auto-unstake still-owned positions listed for sale.
   //     Returns an empty set (no RPC) when listing detection is not configured.
-  const stillActive = active.filter((p) => ownedSet.has(p.token_id));
+  //     Anything not provably transferred in 3a is still active here.
+  const stillActive = active.filter((p) => !lostIds.has(p.id));
   const listed =
     stillActive.length > 0
       ? await getListedTokenIds(wallet, stillActive.map((p) => p.token_id))
