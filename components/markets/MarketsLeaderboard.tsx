@@ -55,14 +55,13 @@ export default function MarketsLeaderboard({ refreshKey, live }: { refreshKey: n
         </div>
       ) : !view || !view.available ? (
         <div className="card-hood mt-6 p-8 text-center">
-          <p className="font-display text-base font-semibold text-white">
-            {view && view.participants > 0
-              ? `${view.participants} portfolio${view.participants === 1 ? "" : "s"} entered`
-              : "No portfolios yet"}
-          </p>
+          <p className="font-display text-base font-semibold text-white">Waiting for competition to start…</p>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
-            Portfolio selections stay hidden during registration. The live leaderboard begins the
-            moment registration closes and the competition starts.
+            {view && view.participants > 0
+              ? `${view.participants} portfolio${view.participants === 1 ? "" : "s"} locked in so far. `
+              : ""}
+            Portfolio selections stay hidden until the lobby fills. The leaderboard will go live
+            automatically when the {view?.minParticipants ?? 10}th player joins.
           </p>
         </div>
       ) : (

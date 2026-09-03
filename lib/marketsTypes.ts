@@ -10,10 +10,11 @@ export type { PoolView };
 /** Lifecycle phase derived server-side from status + the shared UTC clock. */
 export type MarketPhase =
   | "pre_registration" // before registration opens (admin preview only)
-  | "registration" // open for entries; portfolios hidden
+  | "registration" // WAITING LOBBY: open for entries until it fills; portfolios hidden
+  | "starting" // lobby full: registration closed, taking the start snapshot
   | "live" // running; leaderboard visible
   | "finalized" // ended + rewards distributed
-  | "cancelled" // below min participants
+  | "cancelled" // administrative/system cancellation (NOT low turnout)
   | "refunded"; // cancelled + refunds applied
 
 /** Feed availability status for one asset. */
@@ -97,6 +98,8 @@ export type LeaderboardView = {
   /** The connected wallet's row, even if outside the visible top slice. */
   you: LeaderboardRow | null;
   participants: number;
+  /** Players required to start (the waiting-lobby target). Configurable. */
+  minParticipants: number;
 };
 
 export type MyPortfolioAsset = PortfolioAssetQuote;

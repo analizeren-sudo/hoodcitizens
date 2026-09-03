@@ -33,8 +33,10 @@
 export const PRIZE_POOL_BPS = 8000n;
 /** 20% of every entry pool is permanently burned (only after confirmation). */
 export const BURN_BPS = 2000n;
-/** A competition needs at least this many valid participants to confirm. */
+/** A competition needs at least this many valid participants to start. */
 export const MIN_PARTICIPANTS = 10;
+/** Configurable capacity ceiling (per competition; default). See lib note. */
+export const MAX_PARTICIPANTS = 25;
 
 /**
  * Exact Top-10 prize shares in basis points. Sum = 10,000. Rank index 0 = 1st.
@@ -215,35 +217,74 @@ export function pickClosestSnapshot(
 
 export type PoolView = {
   participants: number;
+  /** Players required to START (the waiting-lobby target). Per competition. */
   minParticipants: number;
+  /** Configurable capacity ceiling. Per competition. */
+  maxParticipants: number;
   entryFeeMicro: string;
   totalEntryPoolMicro: string;
   prizePoolMicro: string;
   burnMicro: string;
   /** 0..1 progress toward the minimum (capped at 1). */
   minProgress: number;
-  /** True once the minimum participant count is reached. */
+  /** True once the minimum participant count is reached (lobby full → starts). */
   minReached: boolean;
 };
 
 /**
  * Derive the public pool view from a trusted participant count + entry fee.
- * `participants` and `entryFeeMicro` MUST be server-derived (from confirmed paid
- * entries) — never a client-supplied number.
+ * `participants` and `entryFeeMicro` MUST be server-derived (from real locked
+ * entries) — never a client-supplied number. `minParticipants`/`maxParticipants`
+ * come from the competition row (configurable), defaulting to the constants.
  */
-export function poolView(participants: number, entryFeeMicro: bigint): PoolView {
+export function poolView(
+  participants: number,
+  entryFeeMicro: bigint,
+  minParticipants: number = MIN_PARTICIPANTS,
+  maxParticipants: number = MAX_PARTICIPANTS
+): PoolView {
   const p = Math.max(0, Math.floor(participants));
+  const min = Math.max(1, Math.floor(minParticipants));
+  const max = Math.max(min, Math.floor(maxParticipants));
   const total = entryFeeMicro * BigInt(p);
   const prize = prizePoolMicro(total);
   const burn = burnMicro(total);
   return {
     participants: p,
-    minParticipants: MIN_PARTICIPANTS,
+    minParticipants: min,
+    maxParticipants: max,
     entryFeeMicro: entryFeeMicro.toString(),
     totalEntryPoolMicro: total.toString(),
     prizePoolMicro: prize.toString(),
     burnMicro: burn.toString(),
-    minProgress: Math.min(1, p / MIN_PARTICIPANTS),
-    minReached: p >= MIN_PARTICIPANTS,
+    minProgress: Math.min(1, p / min),
+    minReached: p >= min,
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Waiting-lobby slot model (pure — drives the participant-slot UI).          */
+/* -------------------------------------------------------------------------- */
+
+export type LobbySlots = {
+  /** Total slots to render = the players required to start. */
+  total: number;
+  /** Filled slots = min(participants, total). */
+  filled: number;
+  /** Empty outlined slots = total − filled. */
+  empty: number;
+  /** How many more valid players are needed to start (never negative). */
+  remaining: number;
+};
+
+/**
+ * Pure derivation of the waiting-lobby slot grid from a trusted participant
+ * count and the start threshold. Never hardcodes 10 — the UI renders exactly
+ * `total` slots, driven by the competition's configurable minimum.
+ */
+export function lobbySlots(participants: number, minParticipants: number): LobbySlots {
+  const total = Math.max(1, Math.floor(minParticipants));
+  const p = Math.max(0, Math.floor(participants));
+  const filled = Math.min(p, total);
+  return { total, filled, empty: total - filled, remaining: Math.max(0, total - p) };
 }

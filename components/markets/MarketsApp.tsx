@@ -22,6 +22,7 @@ import type { CompetitionView } from "@/lib/marketsTypes";
 import MarketsTeaser from "./MarketsTeaser";
 import HowItWorks from "./HowItWorks";
 import PortfolioBuilder from "./PortfolioBuilder";
+import WaitingLobby from "./WaitingLobby";
 import MarketsLeaderboard from "./MarketsLeaderboard";
 import AdminBadge from "./AdminBadge";
 import MarketsCountdown from "./MarketsCountdown";
@@ -218,6 +219,8 @@ export default function MarketsApp() {
 
   const comp = state.competition;
   const boundary = nextBoundary(comp);
+  const mine = state.myPortfolio ?? null;
+  const hasEnteredReal = !!mine && mine.status === "locked" && !mine.isAdminTest;
 
   return (
     <Shell
@@ -263,24 +266,30 @@ export default function MarketsApp() {
       {comp.phase === "cancelled" || comp.phase === "refunded" ? (
         <div className="card-hood mt-10 p-8 text-center">
           <p className="font-display text-2xl font-bold uppercase tracking-tight text-white">
-            Competition Cancelled — Entry Refunded
+            Competition Cancelled — Entries Refunded
           </p>
           <p className="mx-auto mt-3 max-w-md text-sm text-muted">
-            Fewer than the required {comp.pool.minParticipants} participants entered, so every entry
-            of {Number(BigInt(comp.entryFeeMicro) / 1_000_000n).toLocaleString("en-US")} HC Points was
-            automatically refunded. Zero points were burned.
+            This competition was cancelled by an administrator. Every entry of{" "}
+            {Number(BigInt(comp.entryFeeMicro) / 1_000_000n).toLocaleString("en-US")} HC Points was
+            fully refunded and zero points were burned. Competitions are never cancelled for low
+            turnout — a lobby waits until it fills.
           </p>
         </div>
       ) : (
-        <PortfolioBuilder
-          competition={comp}
-          myPortfolio={state.myPortfolio ?? null}
-          spendableMicro={isSignedIn ? balanceMicro : null}
-          isSignedIn={isSignedIn}
-          isAdminPreview={isAdminPreview}
-          onEntered={refreshAll}
-          onNeedsAuth={openConnect}
-        />
+        <>
+          {(comp.phase === "registration" || comp.phase === "starting") && (
+            <WaitingLobby pool={comp.pool} hasEntered={hasEnteredReal} starting={comp.phase === "starting"} />
+          )}
+          <PortfolioBuilder
+            competition={comp}
+            myPortfolio={state.myPortfolio ?? null}
+            spendableMicro={isSignedIn ? balanceMicro : null}
+            isSignedIn={isSignedIn}
+            isAdminPreview={isAdminPreview}
+            onEntered={refreshAll}
+            onNeedsAuth={openConnect}
+          />
+        </>
       )}
 
       <HowItWorks />
@@ -313,8 +322,7 @@ function nextBoundary(comp: CompetitionView): { label: string; ms: number } | nu
   switch (comp.phase) {
     case "pre_registration":
       return { label: "Registration Opens In", ms: comp.registrationOpensAtMs };
-    case "registration":
-      return { label: "Registration Closes In", ms: comp.startsAtMs };
+    // No time-based close during the waiting lobby — it starts on fill, not a clock.
     case "live":
       return { label: "Competition Ends In", ms: comp.endsAtMs };
     default:
@@ -327,7 +335,9 @@ function statusLabel(phase: string): string {
     case "pre_registration":
       return "Opens Soon";
     case "registration":
-      return "Registration Open";
+      return "Waiting for Players";
+    case "starting":
+      return "Starting";
     case "live":
       return "Live Now";
     case "finalized":

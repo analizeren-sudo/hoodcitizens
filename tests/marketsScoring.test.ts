@@ -4,7 +4,9 @@ import {
   RANK_BPS,
   RANK_BPS_TOTAL,
   MIN_PARTICIPANTS,
+  MAX_PARTICIPANTS,
   SCORE_SCALE,
+  lobbySlots,
   prizePoolMicro,
   burnMicro,
   distributePrizeMicro,
@@ -30,8 +32,9 @@ test("Top-10 basis points total exactly 10,000", () => {
   assert.equal(RANK_BPS.length, 10);
 });
 
-test("minimum participation is 10", () => {
+test("minimum participation is 10 and default capacity is 25", () => {
   assert.equal(MIN_PARTICIPANTS, 10);
+  assert.equal(MAX_PARTICIPANTS, 25);
 });
 
 test("a confirmed pool allocates exactly 80% to rewards and 20% to burn", () => {
@@ -65,6 +68,54 @@ test("below the minimum, minReached is false and progress is fractional", () => 
   const v = poolView(7, ENTRY_FEE_MICRO);
   assert.equal(v.minReached, false);
   assert.equal(v.minProgress, 0.7);
+});
+
+test("poolView reports configurable min/max capacity (defaults 10/25)", () => {
+  const d = poolView(5, ENTRY_FEE_MICRO);
+  assert.equal(d.minParticipants, 10);
+  assert.equal(d.maxParticipants, 25);
+  // Configurable per competition.
+  const c = poolView(3, ENTRY_FEE_MICRO, 5, 12);
+  assert.equal(c.minParticipants, 5);
+  assert.equal(c.maxParticipants, 12);
+  assert.equal(c.minProgress, 3 / 5);
+  assert.equal(c.minReached, false);
+  assert.equal(poolView(5, ENTRY_FEE_MICRO, 5, 12).minReached, true);
+});
+
+/* ------------------------------ lobby slots ------------------------------- */
+
+test("lobbySlots renders exactly `min` slots, not a hardcoded 10", () => {
+  const s = lobbySlots(7, 10);
+  assert.equal(s.total, 10);
+  assert.equal(s.filled, 7);
+  assert.equal(s.empty, 3);
+  assert.equal(s.remaining, 3);
+  // A different configured minimum drives a different grid.
+  const s5 = lobbySlots(2, 5);
+  assert.deepEqual([s5.total, s5.filled, s5.empty, s5.remaining], [5, 2, 3, 3]);
+});
+
+test("lobbySlots clamps: full lobby has no empty slots and 0 remaining", () => {
+  const full = lobbySlots(10, 10);
+  assert.deepEqual([full.filled, full.empty, full.remaining], [10, 0, 0]);
+  // Never negative / never overfilled even if the count somehow exceeds the min.
+  const over = lobbySlots(13, 10);
+  assert.deepEqual([over.total, over.filled, over.empty, over.remaining], [10, 10, 0, 0]);
+  const zero = lobbySlots(0, 10);
+  assert.deepEqual([zero.filled, zero.empty, zero.remaining], [0, 10, 10]);
+});
+
+test("the 9→10 fill boundary flips minReached and empties the remaining slots", () => {
+  const nine = poolView(9, ENTRY_FEE_MICRO);
+  const nineSlots = lobbySlots(9, nine.minParticipants);
+  assert.equal(nine.minReached, false);
+  assert.equal(nineSlots.remaining, 1); // one more Citizen needed to start
+
+  const ten = poolView(10, ENTRY_FEE_MICRO);
+  const tenSlots = lobbySlots(10, ten.minParticipants);
+  assert.equal(ten.minReached, true); // lobby full → competition starts
+  assert.equal(tenSlots.remaining, 0);
 });
 
 /* --------------------------- prize distribution --------------------------- */

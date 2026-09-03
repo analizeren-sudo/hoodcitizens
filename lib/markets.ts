@@ -65,6 +65,7 @@ export type CompetitionRow = {
   ends_at: string;
   entry_fee_micro: string;
   min_participants: number;
+  max_participants: number;
   asset_count: number;
   conviction_count: number;
   prize_pool_bps: number;
@@ -110,7 +111,7 @@ type PortfolioRow = {
 };
 
 const COMP_COLS =
-  "id, slug, name, status, registration_opens_at, starts_at, ends_at, entry_fee_micro, min_participants, asset_count, conviction_count, prize_pool_bps, burn_bps, rank_bps, final_participants, final_entry_pool_micro, final_prize_pool_micro, final_burn_micro, burn_status, reward_status, refund_status";
+  "id, slug, name, status, registration_opens_at, starts_at, ends_at, entry_fee_micro, min_participants, max_participants, asset_count, conviction_count, prize_pool_bps, burn_bps, rank_bps, final_participants, final_entry_pool_micro, final_prize_pool_micro, final_burn_micro, burn_status, reward_status, refund_status";
 
 function toMs(iso: string): number {
   return new Date(iso).getTime();
@@ -207,9 +208,13 @@ export function phaseOf(comp: CompetitionRow, nowMs: number): MarketPhase {
     case "confirmed":
     case "live":
       return "live";
+    case "starting":
+      // Lobby full — registration closed, start snapshot being taken.
+      return "starting";
     case "draft":
     case "registration":
     default:
+      // WAITING LOBBY: open for entries until it fills (no time-based close).
       return nowMs < toMs(comp.registration_opens_at) ? "pre_registration" : "registration";
   }
 }
@@ -227,12 +232,14 @@ function formatPrice(priceRaw: string, decimals: number): string {
 /* -------------------------------------------------------------------------- */
 async function poolFor(comp: CompetitionRow): Promise<import("./marketsScoring").PoolView> {
   const fee = BigInt(comp.entry_fee_micro);
+  const min = comp.min_participants;
+  const max = comp.max_participants;
   // Once confirmed/finalized the pool is fixed; before that it's the live count.
   if (comp.final_participants != null && ["confirmed", "live", "finalizing", "finalized"].includes(comp.status)) {
-    return poolView(comp.final_participants, fee);
+    return poolView(comp.final_participants, fee, min, max);
   }
   const count = await countValidParticipants(comp.id);
-  return poolView(count, fee);
+  return poolView(count, fee, min, max);
 }
 
 function projectedRewards(pool: import("./marketsScoring").PoolView, comp: CompetitionRow): string[] {
@@ -514,6 +521,7 @@ export async function getLeaderboardView(
       rows: [],
       you: null,
       participants: await countValidParticipants(comp.id),
+      minParticipants: comp.min_participants,
     };
   }
 
@@ -558,6 +566,7 @@ export async function getLeaderboardView(
     rows,
     you,
     participants: ranked.length,
+    minParticipants: comp.min_participants,
   };
 }
 
@@ -625,7 +634,15 @@ export async function getMyPortfolio(comp: CompetitionRow, walletInput: string):
 /*  Enter                                                                       */
 /* -------------------------------------------------------------------------- */
 export type EnterResult =
-  | { ok: true; portfolioId: string; isAdminTest: boolean; spendableMicro: string | null }
+  | {
+      ok: true;
+      portfolioId: string;
+      isAdminTest: boolean;
+      spendableMicro: string | null;
+      /** True when THIS entry filled the lobby (min reached) → server must start. */
+      reachedMin: boolean;
+      validParticipants: number;
+    }
   | { ok: false; code: string };
 
 /**
@@ -653,14 +670,62 @@ export async function enterMarket(
     p_is_admin_test: isAdminTest,
   });
   if (error) return { ok: false, code: "enter_failed" };
-  const res = data as { success: boolean; code?: string; portfolio_id?: string; is_admin_test?: boolean; spendable_micro?: string | null };
+  const res = data as {
+    success: boolean;
+    code?: string;
+    portfolio_id?: string;
+    is_admin_test?: boolean;
+    spendable_micro?: string | null;
+    reached_min?: boolean;
+    valid_participants?: number;
+  };
   if (!res?.success) return { ok: false, code: res?.code ?? "enter_failed" };
   return {
     ok: true,
     portfolioId: res.portfolio_id ?? "",
     isAdminTest: Boolean(res.is_admin_test),
     spendableMicro: res.spendable_micro ?? null,
+    reachedMin: Boolean(res.reached_min),
+    validParticipants: Number(res.valid_participants ?? 0),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Start (participant-triggered): snapshot → confirm. Idempotent + safe.       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Start a competition whose lobby has filled. Records the shared start price
+ * snapshot (Chainlink, server-only) and then calls hc_market_confirm to go live
+ * and re-anchor the schedule. Fully IDEMPOTENT: it re-reads the row, no-ops once
+ * the competition has left the waiting/starting states, and confirm itself is
+ * guarded — so it is safe to call from the enter path AND repeatedly from cron.
+ *
+ * It NEVER cancels or refunds. If not enough assets can be verifiably priced
+ * right now (e.g. a transient feed outage), it simply leaves the competition in
+ * its waiting state so the next entry or cron tick can retry — the ten locked-in
+ * players keep waiting, they are not refunded. Only an explicit admin/system
+ * cancellation (hc_market_cancel) ever ends a competition without running it.
+ */
+export async function startCompetition(comp: CompetitionRow): Promise<{ started: boolean; reason?: string }> {
+  const fresh = await getCompetition(comp.slug);
+  if (!fresh) return { started: false, reason: "not_found" };
+  if (!["registration", "starting"].includes(fresh.status)) {
+    return { started: false, reason: `already_${fresh.status}` }; // idempotent no-op
+  }
+  const count = await countValidParticipants(fresh.id);
+  if (count < fresh.min_participants) {
+    return { started: false, reason: "below_min" }; // stay waiting
+  }
+  const nowIso = new Date().toISOString();
+  const priced = await snapshotStart(fresh, nowIso);
+  if (priced < fresh.asset_count) {
+    // Cannot price fairly right now — keep waiting (do NOT cancel/refund).
+    console.warn(`[markets] ${fresh.slug} start deferred: only ${priced}/${fresh.asset_count} assets priced`);
+    return { started: false, reason: "prices_unavailable" };
+  }
+  await callConfirm(fresh.id, nowIso);
+  return { started: true };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -827,8 +892,8 @@ export async function tickCompetitions(): Promise<{ processed: string[] }> {
     try {
       // Record periodic price history (for 24h change) while a competition is
       // open/live. Independent of state transitions; failures are logged, not
-      // fatal, and never block the boundary handling below.
-      if (["registration", "confirmed", "live"].includes(comp.status)) {
+      // fatal, and never block the handling below.
+      if (["registration", "starting", "confirmed", "live"].includes(comp.status)) {
         try {
           const snap = await snapshotPeriodic(comp, nowIso);
           processed.push(`${comp.slug}:history(${snap.recorded})`);
@@ -837,32 +902,21 @@ export async function tickCompetitions(): Promise<{ processed: string[] }> {
         }
       }
 
-      if (comp.status === "registration" && nowMs >= toMs(comp.starts_at)) {
-        const priced = await snapshotStart(comp, nowIso);
-        if (priced < comp.asset_count) {
-          // Not enough verified priced assets to run fairly → cancel + refund.
-          await supabaseAdmin()
-            .from("hc_market_competitions")
-            .update({
-              status: "cancelled",
-              cancelled_at: nowIso,
-              final_participants: 0,
-              final_entry_pool_micro: 0,
-              final_prize_pool_micro: 0,
-              final_burn_micro: 0,
-            })
-            .eq("id", comp.id)
-            .eq("status", "registration");
-          await callRefund(comp.id, nowIso);
-        } else {
-          await callConfirm(comp.id, nowIso);
-        }
-        processed.push(`${comp.slug}:confirm`);
+      // PARTICIPANT-TRIGGERED START (idempotent fallback). A competition starts
+      // the moment its lobby fills — normally driven synchronously by the enter
+      // path; this is the safety net that also recovers a 'starting' row whose
+      // synchronous start was interrupted (e.g. a transient feed outage). There
+      // is NO time-based start and NO low-turnout cancellation: a competition
+      // below its minimum simply keeps WAITING indefinitely.
+      if (["registration", "starting"].includes(comp.status)) {
+        const r = await startCompetition(comp);
+        processed.push(`${comp.slug}:start(${r.started ? "live" : r.reason})`);
       } else if (comp.status === "live" && nowMs >= toMs(comp.ends_at)) {
         await snapshotFinal(comp, nowIso);
         await callFinalize(comp, nowIso);
         processed.push(`${comp.slug}:finalize`);
-      } else if (comp.status === "cancelled" && comp.refund_status !== "refunded") {
+      } else if (["cancelled", "refunding"].includes(comp.status) && comp.refund_status !== "refunded") {
+        // Genuine administrative/system cancellation (hc_market_cancel) → refund.
         await callRefund(comp.id, nowIso);
         processed.push(`${comp.slug}:refund`);
       }

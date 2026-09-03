@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionWallet } from "@/lib/hcAuth";
 import { resolveAdminPreview } from "@/lib/marketsAdmin";
-import { getActiveCompetition, enterMarket, marketsLaunchAtMs } from "@/lib/markets";
+import { getActiveCompetition, enterMarket, startCompetition, marketsLaunchAtMs } from "@/lib/markets";
 import { isAdminConfigured } from "@/lib/supabaseAdmin";
 import { enforceRateLimit } from "@/lib/rateLimit";
 
@@ -71,10 +71,29 @@ export async function POST(req: NextRequest) {
               : 400;
     return NextResponse.json({ error: result.code }, { status });
   }
+
+  // If THIS entry filled the lobby (min reached), the RPC has already atomically
+  // closed registration (status → 'starting'). Take the shared start snapshot and
+  // confirm now, so the competition is live by the time the client refetches.
+  // Idempotent + best-effort: any failure leaves the row in 'starting' for the
+  // cron fallback to complete — it never fails the (already-committed) entry.
+  let started = false;
+  if (result.reachedMin) {
+    try {
+      const s = await startCompetition(comp);
+      started = s.started;
+    } catch {
+      /* cron fallback will complete the start; entry is committed regardless */
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     portfolioId: result.portfolioId,
     isAdminTest: result.isAdminTest,
     spendableMicro: result.spendableMicro,
+    reachedMin: result.reachedMin,
+    validParticipants: result.validParticipants,
+    started,
   });
 }

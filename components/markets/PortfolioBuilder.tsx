@@ -190,7 +190,9 @@ export default function PortfolioBuilder({
           <Lock className="h-4 w-4 shrink-0" />
           {competition.phase === "pre_registration"
             ? "Registration opens at launch."
-            : "Registration is closed. The competition is live — no new entries."}
+            : competition.phase === "starting"
+              ? "The lobby is full. The competition is starting — no new entries."
+              : "Registration is closed. The competition is live — no new entries."}
         </p>
       )}
 
@@ -278,16 +280,17 @@ function PoolCard({ competition, spendableMicro }: { competition: CompetitionVie
           {!pool.minReached && (
             <div className="mt-5">
               <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-widest">
-                <span className="text-amber-300">Minimum {pool.minParticipants} Participants Required</span>
+                <span className="text-hood-green">Waiting for {pool.minParticipants} Players to Start</span>
                 <span className="text-muted">
                   {pool.participants} / {pool.minParticipants}
                 </span>
               </div>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                <div className="h-full rounded-full bg-amber-300/80" style={{ width: `${pool.minProgress * 100}%` }} />
+                <div className="h-full rounded-full bg-hood-green" style={{ width: `${pool.minProgress * 100}%` }} />
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                If the minimum is not reached, all entry points are automatically refunded.
+                Competition starts automatically when {pool.minParticipants} Citizens join. Entries are
+                never refunded for low turnout.
               </p>
             </div>
           )}
